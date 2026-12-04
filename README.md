@@ -16,25 +16,68 @@ your playlists between Spotify, Tidal and CSV. From the command line or in your
 browser.
 
 > [!IMPORTANT]
-> **This is `streamrip-navidrome`, a downstream fork.** It is
+> **This is a personal fork of Streamrip, `streamrip-navidrome`.** It was
+> originally developed to integrate Navidrome library management and music
+> discovery into my own self-hosted environment.
+>
+> I am sharing it publicly in case others find it useful. Anyone is welcome to
+> use, modify and redistribute it under the applicable upstream licenses.
+>
+> Development is driven primarily by my own needs. Updates, compatibility fixes
+> and new features are provided on a best-effort basis, without any guaranteed
+> support or release schedule.
+
+> [!NOTE]
+> **This is not the original Streamrip.** It is a downstream fork of
 > [Stensel8/streamrip](https://opencommit.eu/Stensel8/streamrip) — itself a fork
 > of [nathom/streamrip](https://github.com/nathom/streamrip) — plus a Navidrome
-> integration: compare a Navidrome library with a provider's catalogue, see what
-> is missing, and download only that, through streamrip's own pipeline. Every
-> upstream feature is unchanged and still there.
+> integration. Everything the original does is still here; the instructions in
+> [Install](#install) below are for the original, and the ones under
+> [This fork](#this-fork-streamrip-navidrome) install this project instead.
 >
+> - Releases: **[gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases](https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases)**
 > - Version: upstream's release plus this fork's revision, `2.8.4+navidrome.1`.
 >   `streamrip-navidrome --version` prints it, so an installation of the original
 >   and one of this fork are never confused.
-> - Install beside an existing streamrip, not over it:
->   `pipx install --suffix=-navidrome streamrip-2.8.4+navidrome.1-py3-none-any.whl`
-> - The fork keeps its own state in `~/.config/streamrip-navidrome/`; a stock
->   installation's configuration, databases and logins are never touched.
+> - Your own state, separate from a stock install:
+>   `~/.config/streamrip-navidrome/`.
 > - [docs/navidrome.md](docs/navidrome.md) is the guide to the integration;
->   [docs/packaging.md](docs/packaging.md) covers building, installing,
->   upgrading and running it as a service.
-> - Upstream's licence and copyright notices are kept as they are; this fork's
->   changes are under the same terms (AGPL-3.0-only AND GPL-3.0-only).
+>   [docs/packaging.md](docs/packaging.md) covers building, installing, upgrading
+>   and running it as a service.
+> - Upstream's licence, copyright notices and acknowledgements are kept as they
+>   are; this fork's changes are under the same terms.
+
+## Navidrome in this fork
+
+The integration answers one question — *what of this artist do I not have, and how
+do I get exactly that* — and then downloads only that, through streamrip itself.
+
+- **Library inventory** — artists, releases and recordings read from a Navidrome
+  server over OpenSubsonic, read-only, with what the read can and cannot answer
+  for.
+- **Artist discovery** — search a provider by name, confirm which artist is
+  meant, and open their discography.
+- **Discography comparison** — every release of that artist, release by release
+  and recording by recording: ISRC first, titles folded rather than translated,
+  version and edition qualifiers compared and never deleted.
+- **Missing albums and recordings** — what the library is short of, and what is
+  merely uncertain, kept apart.
+- **Equivalent editions** — a release whose recordings are present under another
+  edition or compilation is reported as that, never as owning the edition itself.
+- **Selective and bulk downloads** — one release, one recording, or everything
+  missing from an artist, through streamrip's own pipeline: its quality, naming,
+  tagging, artwork and download history.
+- **Download history reconciliation** — "downloaded, not imported into Navidrome
+  yet" and "in your library" are different facts, and both are shown.
+- **CLI and web** — `streamrip navidrome …` with JSON output, and a Navidrome tab
+  in the existing web interface.
+- **Its own configuration and installation** — `pipx install --suffix=-navidrome`
+  beside an existing streamrip, with everything mutable in
+  `~/.config/streamrip-navidrome/`.
+
+The original project's features below — downloading from Qobuz, Tidal, Deezer,
+SoundCloud and Spotify, the playlist tools, the container image, the Nix flake —
+are inherited from upstream and work as upstream documents them.
 
 > [!IMPORTANT]
 > GitHub has taken repositories down before, so streamrip lives in three places.
@@ -112,6 +155,33 @@ Streaming services change their APIs, logins and rules without warning, and ever
 change can break streamrip. That's why I keep this fork going.
 
 ## Install
+
+### This fork (streamrip-navidrome)
+
+This fork is distributed as versioned wheels on
+[its Gitea releases](https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases),
+and installs **beside** an existing streamrip rather than over it:
+
+```console
+$ pipx install --python 3.15 --suffix=-navidrome \
+    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.1/streamrip-2.8.4+navidrome.1-py3-none-any.whl"
+$ streamrip-navidrome --version
+streamrip-navidrome, version 2.8.4+navidrome.1
+```
+
+It needs Python 3.15 and ffmpeg (the wheel bundles one when the system has
+none); the frontend assets are inside the wheel, so Node is not needed. Your
+state lives in `~/.config/streamrip-navidrome/`, and a stock installation's
+configuration, databases and logins are never touched. Upgrading, rolling back
+and running it as a service are in
+[docs/packaging.md](docs/packaging.md).
+
+### The original streamrip
+
+> [!TIP]
+> The instructions in this section are **upstream's**, for the original
+> Streamrip. They install the original project — without the Navidrome
+> integration. For this fork, use the section above.
 
 ### With Python
 

@@ -223,24 +223,122 @@ There is no automatic upgrade and no background update job, by design.
 
 The web interface is Flask's development server behind a threaded Werkzeug
 runner. It has **no authentication of its own** — upstream's interface has none
-either. Keep it on loopback.
+either — so it listens on loopback only and must not be exposed to an untrusted
+network. Authentication, TLS and external access are the deployment's business,
+not the application's (see the reverse-proxy notes below).
 
-`streamrip-navidrome web --port 8899` listens on `127.0.0.1:8899`. As a user
-service:
+```console
+$ streamrip-navidrome web --host 127.0.0.1 --port 8899 --no-browser
+```
+
+`--host` defaults to `127.0.0.1`; `--no-browser` stops a service from trying to
+open a page on a machine nobody is looking at. Do not pass `--background`: a
+service manager supervises the foreground process, which is what `Type=simple`
+expects.
+
+### A system service (recommended for a server)
+
+Save this as `/etc/systemd/system/streamrip-navidrome.service` and adapt the four
+placeholders to the real installation:
 
 ```ini
-# ~/.config/systemd/user/streamrip-navidrome-web.service
 [Unit]
-Description=streamrip-navidrome web interface
+Description=Streamrip Navidrome
+Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/streamrip-navidrome web --port 8899
-Restart=on-failure
-RestartSec=5
-# Its own state, so a stock streamrip service on the same machine is unaffected.
+User=YOUR_USER
+Group=YOUR_GROUP
+
+WorkingDirectory=/home/YOUR_USER
+
+Environment=HOME=/home/YOUR_USER
 Environment=STREAMRIP_NO_UPDATE_CHECK=1
+Environment=STREAMRIP_APP_DIR=/home/YOUR_USER/.config/streamrip-navidrome
+
+EnvironmentFile=/home/YOUR_USER/.config/streamrip-navidrome/credentials.env
+
+ExecStart=/home/YOUR_USER/.local/bin/streamrip-navidrome web --host 127.0.0.1 --port 8899 --no-browser
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+What to adapt, and why each line is there:
+
+- `YOUR_USER`, `YOUR_GROUP`, `WorkingDirectory`, `HOME` and the `ExecStart` path
+  are the account that owns the installation, its configuration and its download
+  folders. `HOME` is what makes `~/.config/streamrip-navidrome/` resolve to the
+  right place; `STREAMRIP_APP_DIR` states it explicitly as well.
+- `EnvironmentFile` is where the Navidrome username and password come from (see
+  "Credentials" below). It is read by systemd, not by the application.
+- **Do not run it as root.** It writes into a home directory and downloads into a
+  music folder; both belong to the user.
+- `PrivateTmp=true` and `NoNewPrivileges=true` are safe here. No `ProtectHome` or
+  `ReadWritePaths` restriction is included: streamrip must reach the download
+  folder from `[downloads] folder`, wherever that is, and a stricter sandbox
+  would have to be written around it.
+- `TimeoutStopSec=120s` gives an in-flight download time to stop cleanly when the
+  service is asked to stop.
+
+Install it, check it, start it:
+
+```console
+$ sudo systemd-analyze verify /etc/systemd/system/streamrip-navidrome.service
+$ sudo systemctl daemon-reload
+$ sudo systemctl enable --now streamrip-navidrome.service
+
+$ systemctl status streamrip-navidrome.service --no-pager
+$ journalctl -u streamrip-navidrome.service -f
+
+$ ss -ltnp 'sport = :8899'
+$ curl -I http://127.0.0.1:8899/
+```
+
+Stop it, restart it, or take it out of the boot sequence:
+
+```console
+$ sudo systemctl stop streamrip-navidrome.service
+$ sudo systemctl restart streamrip-navidrome.service
+$ sudo systemctl disable --now streamrip-navidrome.service
+```
+
+### A user service (alternative)
+
+For a single-user machine where a system service is not wanted. Save this as
+`~/.config/systemd/user/streamrip-navidrome.service`; `%h` is the user's home, so
+there is nothing to adapt:
+
+```ini
+[Unit]
+Description=streamrip-navidrome web interface
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+
+Environment=STREAMRIP_NO_UPDATE_CHECK=1
+Environment=STREAMRIP_APP_DIR=%h/.config/streamrip-navidrome
+
+EnvironmentFile=%h/.config/streamrip-navidrome/credentials.env
+
+ExecStart=%h/.local/bin/streamrip-navidrome web --host 127.0.0.1 --port 8899 --no-browser
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+UMask=0077
 
 [Install]
 WantedBy=default.target
@@ -248,12 +346,122 @@ WantedBy=default.target
 
 ```console
 $ systemctl --user daemon-reload
-$ systemctl --user enable --now streamrip-navidrome-web.service
-$ journalctl --user -u streamrip-navidrome-web.service -f
+$ systemctl --user enable --now streamrip-navidrome.service
+$ systemctl --user status streamrip-navidrome.service --no-pager
+$ journalctl --user -u streamrip-navidrome.service -f
+$ systemctl --user stop streamrip-navidrome.service
+$ systemctl --user restart streamrip-navidrome.service
 ```
 
-`Environment=STREAMRIP_APP_DIR=...` and `--config-path` are the two ways to give
-a service its own configuration; nothing else is implied.
+A user service stops when the last session of that user ends. To keep it running
+on a headless machine after you log out:
+
+```console
+$ sudo loginctl enable-linger YOUR_USER
+```
+
+## Credentials: where the Navidrome password lives
+
+`navidrome.toml`, beside the streamrip configuration, never contains the
+password — it names the environment variable that does:
+
+```toml
+[navidrome]
+url = "http://127.0.0.1:4533"
+username = "your-navidrome-user"    # or leave it out and set STREAMRIP_NAVIDROME_USERNAME
+password_env = "STREAMRIP_NAVIDROME_PASSWORD"   # the default when the line is absent
+
+[download]
+allowed_roots = ["/home/you/Music"]
+```
+
+The values come from the environment when they are set there:
+`STREAMRIP_NAVIDROME_URL`, `STREAMRIP_NAVIDROME_USERNAME`, and the password in
+the variable named by `password_env` (default `STREAMRIP_NAVIDROME_PASSWORD`).
+The environment wins over the file, which is what lets a service keep its
+credentials out of a configuration file.
+
+Keep them in a file of their own, readable only by the account that runs the
+service:
+
+```console
+$ install -d -m 700 ~/.config/streamrip-navidrome
+$ touch ~/.config/streamrip-navidrome/credentials.env
+$ chmod 600 ~/.config/streamrip-navidrome/credentials.env
+```
+
+```ini
+STREAMRIP_NAVIDROME_USERNAME="your-navidrome-user"
+STREAMRIP_NAVIDROME_PASSWORD="your-navidrome-password"
+```
+
+- Both values are **placeholders**: replace them with your own.
+- The variable **names** must match what `navidrome.toml` says — in particular
+  `password_env`, if you renamed it.
+- The file holds plaintext secrets. Keep it `0600` inside a `0700` directory,
+  never commit it, never attach it to a release, and never copy it into a
+  report, a ticket or a chat.
+- systemd reads it through `EnvironmentFile=`; the application only ever reads
+  the environment.
+- The service must run as the account that owns the configuration directory, or
+  it cannot read the file at all.
+
+A manual check, with the same variables, without starting anything persistent:
+
+```console
+$ set -a; . ~/.config/streamrip-navidrome/credentials.env; set +a
+$ streamrip-navidrome navidrome check
+```
+
+**Passwords with special characters.** `EnvironmentFile` is not a shell: no
+expansion, no `$VAR`, no backticks. Quote the value with double quotes and escape
+an embedded `"` or `\` with a backslash; a line starting with `#` is a comment.
+If the password contains `#` elsewhere it is fine as long as the value is quoted.
+For the shell check above, the `.` (source) does perform expansion — export the
+two variables by hand instead if the password contains `$`, backticks or `!`.
+
+There is one mechanism, not two: the environment variable the configuration
+names. Nothing in this fork stores a password in a file of its own.
+
+## Upgrading the service, and rolling back
+
+```console
+# 1. wait for active downloads to finish (the navidrome tab shows a running job)
+# 2. stop the service
+$ sudo systemctl stop streamrip-navidrome.service
+
+# 3. back up the configuration directory, credentials and provider sessions
+$ tar czf ~/streamrip-navidrome-$(date +%F).tar.gz -C ~/.config streamrip-navidrome
+$ chmod 600 ~/streamrip-navidrome-*.tar.gz     # it contains credentials
+
+# 4. install the new versioned wheel, same suffix, explicit interpreter
+$ pipx install --python 3.15 --suffix=-navidrome --force "<new wheel URL>"
+
+# 5. verify what is installed
+$ streamrip-navidrome --version
+
+# 6. start it again
+$ sudo systemctl start streamrip-navidrome.service
+
+# 7. check it, and follow its log
+$ systemctl status streamrip-navidrome.service --no-pager
+$ journalctl -u streamrip-navidrome.service -f
+```
+
+Rolling back is the same procedure with the previous versioned wheel:
+
+```console
+$ sudo systemctl stop streamrip-navidrome.service
+$ pipx install --python 3.15 --suffix=-navidrome --force \
+    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.1/streamrip-2.8.4+navidrome.1-py3-none-any.whl"
+$ streamrip-navidrome --version
+$ sudo systemctl start streamrip-navidrome.service
+```
+
+The configuration directory is not touched by either. A backup of it contains
+provider logins (`state.toml`), the download databases and the Navidrome
+credentials file, so treat the archive as a secret: keep it `0600`, off any
+shared volume, and delete it when it is no longer needed.
 
 ### Behind a reverse proxy, with authentication
 
