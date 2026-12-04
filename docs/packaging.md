@@ -316,6 +316,56 @@ artifacts is the version in the tag and in the release title; `SHA256SUMS`
 belongs to the release directory, not the repository root, and is what a user
 checks with `sha256sum -c SHA256SUMS`.
 
+## Updating from upstream, and publishing the next release
+
+The branch `navidrome` carries this fork; `dev` tracks upstream. A new upstream
+release is a merge, not a rewrite:
+
+```console
+# 1. bring the clean dev branch level with upstream
+$ git fetch upstream
+$ git checkout dev && git merge --ff-only upstream/dev
+$ git push origin dev
+
+# 2. merge it into this fork, and resolve the few shared files
+$ git checkout navidrome
+$ git merge dev
+```
+
+Conflicts come from the places this fork deliberately touches: `rip/cli.py` (the
+`navidrome` command group), `web/__init__.py` (two blueprints), `web/jobs.py`
+(four job kinds and `Job.extra`), `web/runner.py` (`Runner.exclusive`),
+`web/views.py` (`/jobs/<id>` for the tab), the frontend shell and router,
+`streamrip/__init__.py`, `streamrip/config.py`, `pyproject.toml` and `uv.lock`.
+Resolve them by keeping upstream's change and re-applying the fork's addition on
+top; never by dropping upstream's.
+
+```console
+# 3. the version: upstream's new release, revision 1
+$ $EDITOR streamrip/__init__.py        # UPSTREAM_VERSION = "2.9.0", FORK_REVISION = 1
+$ $EDITOR pyproject.toml               # version = "2.9.0+navidrome.1"
+$ uv lock                              # the project's own version, and any dependency move
+```
+
+A fix to this fork alone keeps upstream's version and increments
+`FORK_REVISION` (`+navidrome.2`).
+
+```console
+# 4. validate, build, publish
+$ uv run --locked pytest -m "not login"
+$ uv run --locked --only-group dev ruff check . && uv run --locked --only-group dev ruff format --check .
+$ npm --prefix frontend ci && npm --prefix frontend run check && npm --prefix frontend run build
+$ git add -A && git commit
+$ scripts/build-release.sh dist
+$ git tag -a "v2.9.0+navidrome.1" -m "streamrip-navidrome 2.9.0+navidrome.1"
+$ git push gitea navidrome "v2.9.0+navidrome.1"
+# then the release and its attachments (§ Continuous integration)
+```
+
+Everything in step 4 is what a Jenkins job runs; nothing in it is interactive, and
+nothing needs a global tool. Upgrading and rolling back a deployment afterwards is
+the section above (`pipx install --suffix=-navidrome --force <wheel>`).
+
 ## What is published, and what is not
 
 The repository ships source, documentation, tests and the compiled assets — no
