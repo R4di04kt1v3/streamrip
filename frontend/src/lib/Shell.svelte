@@ -9,6 +9,7 @@
     { href: "/playlists", label: "Playlists", icon: "playlist" },
     { href: "/accounts", label: "Accounts", icon: "user" },
     { href: "/library", label: "Library", icon: "library" },
+    { href: "/navidrome", label: "Navidrome", icon: "disc" },
     { href: "/settings", label: "Settings", icon: "sliders" },
   ];
 </script>
@@ -37,7 +38,7 @@
 
 <!-- On a phone the pages are a row of tabs at the bottom, where the thumb is. -->
 <nav
-  class="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
+  class="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
   aria-label="Pages"
 >
   {#each pages as page (page.href)}

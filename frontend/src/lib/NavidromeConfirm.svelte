@@ -1,0 +1,161 @@
+<script lang="ts">
+  import type { NvPreview, NvSelection } from "./navidrome";
+  import { plural, tone, when } from "./navidrome";
+  import Badge from "./ui/Badge.svelte";
+
+  // The one confirmation a download gets.
+  //
+  // What it shows is what the server checked: the plan it validated, the
+  // targets the library and the service let through, the destination and the
+  // quality those would be fetched at. The token belongs to that check and is
+  // good for one run, so a confirmation cannot outlive what it was made about.
+  let {
+    preview,
+    token,
+    selection,
+    busy = false,
+    error = "",
+    onconfirm,
+    oncancel,
+  }: {
+    preview: NvPreview;
+    token: string;
+    selection: NvSelection | null;
+    busy?: boolean;
+    error?: string;
+    onconfirm: () => void;
+    oncancel: () => void;
+  } = $props();
+
+  const ready = $derived(preview.targets.filter((t) => t.state === "ready" && !t.deferred));
+  const deferred = $derived(preview.targets.filter((t) => t.deferred));
+  const skipped = $derived(preview.targets.filter((t) => t.state === "skipped_by_history"));
+  const refused = $derived(
+    preview.targets.filter((t) => t.state !== "ready" && t.state !== "skipped_by_history"),
+  );
+  const present = $derived(preview.counts["already_present"] ?? 0);
+
+  // "1 release", "2 releases and 3 tracks": downloads are counted in what they
+  // are, never as "release or recording".
+  const counted = (targets: typeof preview.targets) => {
+    const releases = targets.filter((target) => target.kind === "release").length;
+    const tracks = targets.length - releases;
+    const parts: string[] = [];
+    if (releases) parts.push(plural(releases, "release"));
+    if (tracks) parts.push(plural(tracks, "track"));
+    return parts.join(" and ");
+  };
+  const what = $derived(counted(ready) || "nothing that can be downloaded");
+</script>
+
+<div class="fixed inset-0 z-30 overflow-auto bg-page/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Confirm the download">
+  <div class="card mx-auto mt-8 max-w-2xl">
+    <h2 class="text-lg font-semibold">Download {what}</h2>
+    <p class="mt-1 text-sm text-muted">
+      Checked against your library and {preview.source} just now.
+      {#if preview.inventory.releases}
+        Your library was read whole: {plural(preview.inventory.releases, "release")},
+        {plural(preview.inventory.tracks ?? 0, "track")}
+        {#if preview.inventory.verified}· verified{/if}.
+      {/if}
+    </p>
+
+    <dl class="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dt class="text-muted">Provider</dt>
+      <dd>{preview.source}</dd>
+      <dt class="text-muted">Quality</dt>
+      <dd>{preview.quality.label || preview.quality.level || "as configured"}</dd>
+      <dt class="text-muted">Into</dt>
+      <dd class="break-all">{preview.destination}</dd>
+      {#if selection}
+        <dt class="text-muted">Selection</dt>
+        <dd class="break-all">{selection.selection_id}</dd>
+      {/if}
+      <dt class="text-muted">Checked</dt>
+      <dd>{when(new Date().toISOString())}</dd>
+    </dl>
+
+    <ul class="mt-4 flex flex-wrap gap-2 text-xs">
+      <li><Badge tone="ok" text={`${ready.length} ready`} /></li>
+      {#if deferred.length}<li><Badge tone="plain" text={`${deferred.length} past this run's limit`} /></li>{/if}
+      {#if present}<li><Badge tone="free" text={`${present} already in the library`} /></li>{/if}
+      {#if skipped.length}
+        <li><Badge tone="free" text={`${skipped.length} already in streamrip's history`} /></li>
+      {/if}
+      {#if refused.length}<li><Badge tone="error" text={`${refused.length} refused`} /></li>{/if}
+    </ul>
+
+    {#if ready.length}
+      <ul class="mt-4 max-h-64 space-y-1 overflow-auto text-sm">
+        {#each ready as target (target.kind + target.id)}
+          <li class="flex items-baseline gap-2">
+            <span class="truncate">{target.album_title || target.title || target.id}</span>
+            <span class="text-xs text-muted">{target.kind === "release" ? "release" : "recording"}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    {#if refused.length}
+      <details class="mt-4">
+        <summary class="cursor-pointer text-xs text-accent hover:underline">
+          {plural(refused.length, "target")} will not be downloaded, and why
+        </summary>
+        <ul class="mt-2 space-y-1 text-xs">
+          {#each refused as target (target.kind + target.id)}
+            <li>
+              <span class="font-medium">{target.album_title || target.title || target.id}</span>
+              <Badge tone={tone(target.state)} text={target.state} />
+              <span class="text-muted">{target.detail}</span>
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
+
+    {#if skipped.length}
+      <div class="mt-3 text-xs text-muted">
+        <p>
+          {plural(skipped.length, "target")} {skipped.length === 1 ? "is" : "are"} already in
+          streamrip's download history: the pipeline skips
+          {skipped.length === 1 ? "it" : "them"}, so
+          {skipped.length === 1 ? "it is" : "they are"} not counted as work this run will do.
+          Nothing is downloaded again.
+        </p>
+        <ul class="mt-1 space-y-0.5">
+          {#each skipped as target (target.kind + target.id)}
+            <li>{target.album_title || target.title || target.id}</li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
+    {#if deferred.length}
+      <p class="mt-3 text-xs text-muted">
+        {plural(deferred.length, "target")} are past this run's limit and are left for a later run,
+        not refused.
+      </p>
+    {/if}
+
+    {#each preview.notes as note, index (index)}
+      <p class="mt-3 text-xs text-muted">{note}</p>
+    {/each}
+
+    {#if error}<p class="mt-3 text-sm text-error">{error}</p>{/if}
+
+    <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
+      <button type="button" class="btn" onclick={oncancel} disabled={busy}>Cancel</button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        disabled={busy || !token || !ready.length}
+        onclick={onconfirm}
+      >
+        {busy ? "Downloading…" : `Download ${what}`}
+      </button>
+    </div>
+    <p class="mt-2 text-right text-xs text-muted">
+      Nothing is fetched until you confirm; the check itself read no audio.
+    </p>
+  </div>
+</div>

@@ -18,6 +18,9 @@
     login: "Log in",
     cd: "CD quality",
     hires: "Hi-res",
+    library: "Library",
+    compare: "Compare",
+    report: "Report",
   };
 
   const job = $derived(slot.job);

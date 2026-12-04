@@ -1,7 +1,16 @@
 // Which page is shown: the address's path. A link to another page of the app
 // changes it without loading the page again, so a job that runs stays in view.
 
-export const PAGES = ["/", "/playlists", "/accounts", "/library", "/settings", "/settings/file"];
+export const PAGES = [
+  "/",
+  "/playlists",
+  "/accounts",
+  "/library",
+  "/navidrome",
+  "/navidrome/artists",
+  "/settings",
+  "/settings/file",
+];
 
 export const route = $state({ path: location.pathname });
 

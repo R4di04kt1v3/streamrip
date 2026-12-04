@@ -28,6 +28,22 @@ export interface Job {
   link: string;
   script: string;
   pasteable: boolean;
+  // Whatever a job counts that the fields above do not hold: a Navidrome
+  // comparison's releases, cache hits and provider calls.
+  extra: Record<string, unknown>;
+  // How the Navidrome tab draws a terminal job: what it finished, a full bar,
+  // and no stale phase text. Absent on the other pages' jobs.
+  view?: {
+    headline: string;
+    message: string;
+    status: string;
+    running: boolean;
+    finished: boolean;
+    failed: boolean;
+    steps_done: boolean;
+    progress: { done: number; total: number };
+    elapsed: number;
+  };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

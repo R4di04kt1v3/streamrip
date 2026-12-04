@@ -6,6 +6,8 @@
   import ConfigFile from "./pages/ConfigFile.svelte";
   import Download from "./pages/Download.svelte";
   import Library from "./pages/Library.svelte";
+  import Navidrome from "./pages/Navidrome.svelte";
+  import NavidromeArtists from "./pages/NavidromeArtists.svelte";
   import Playlists from "./pages/Playlists.svelte";
   import Receive from "./pages/Receive.svelte";
   import Settings from "./pages/Settings.svelte";
@@ -15,6 +17,8 @@
     "/playlists": Playlists,
     "/accounts": Accounts,
     "/library": Library,
+    "/navidrome": Navidrome,
+    "/navidrome/artists": NavidromeArtists,
     "/settings": Settings,
     "/settings/file": ConfigFile,
   };
@@ -26,7 +30,13 @@
 {#if receive}
   <Receive />
 {:else}
-  <Shell current={route.path === "/settings/file" ? "/settings" : route.path}>
+  <Shell
+    current={route.path === "/settings/file"
+      ? "/settings"
+      : route.path.startsWith("/navidrome")
+        ? "/navidrome"
+        : route.path}
+  >
     <main class="mx-auto max-w-6xl px-4 pt-6 pb-36 sm:px-6 md:pb-16 lg:pt-10">
       {#if Page}
         {#key route.path}<Page />{/key}

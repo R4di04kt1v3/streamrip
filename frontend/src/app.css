@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* The pages of the Navidrome tab that Flask renders (streamrip/web/templates/
+   navidrome): they wear this stylesheet, so what they use has to be in it. */
+@source "../../streamrip/web/templates/navidrome";
+
 /* The colours of streamrip (and of its logo). */
 @theme {
   --color-page: oklch(19.3% 0.037 265.75);
