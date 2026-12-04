@@ -19,7 +19,14 @@ from .state import CREDENTIALS, STATE_NAME, State, blank, make_private, write_pr
 
 logger = logging.getLogger("streamrip")
 
-APP_DIR = Path(click.get_app_dir("streamrip"))
+#: This fork's application directory: config.toml, state.toml, the download
+#: databases, and `streamrip web`'s secret key and log. Named after the
+#: distribution rather than upstream's `streamrip`, so an installation of the
+#: original and one of this fork can never share a file. `STREAMRIP_APP_DIR`
+#: overrides the whole path, which is what a test or a sandbox uses.
+APP_DIR = Path(
+    os.environ.get("STREAMRIP_APP_DIR") or click.get_app_dir("streamrip-navidrome")
+)
 APP_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 if os.name == "posix":
     APP_DIR.chmod(0o700)

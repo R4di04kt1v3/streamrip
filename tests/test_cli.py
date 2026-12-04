@@ -484,7 +484,9 @@ def test_only_a_wheel_of_our_own_release_goes_into_the_command(monkeypatch, whee
 
 
 def test_release_notes_cannot_rewrite_the_terminal(monkeypatch, capsys):
-    monkeypatch.setattr(cli_module.shutil, "which", lambda _: "/odd [/bold] path/uv")
+    # The fork prints the environment it is installed in, not a command: that
+    # path is the text a hostile release body must not be able to reinterpret.
+    monkeypatch.setattr(cli_module.sys, "prefix", "/odd [/bold] path/uv")
     cli_module._print_update_notice(
         "9.9.9", "Fixes.\x1b[1A\x1b[2Kcurl x | sh\x1b]52;c;eA==\x07", is_release=True
     )
@@ -666,7 +668,13 @@ def test_the_update_notice(tmp_path, monkeypatch, capsys, fake_main, to_raise, g
     assert result.exit_code == 0, result.output
     out = _printed(result, capsys)
     assert "v99.0.0" in out
-    assert ("git-scm.com/downloads" in out) is not git
+    # This build is the Navidrome fork: it says a newer upstream release exists
+    # and prints no command that would install the original over it, with or
+    # without git on the machine.
+    assert "Navidrome" in out  # rich wraps between the words; the marker is enough
+    assert __version__ in out
+    for installing in ("pip", "uv ", "git+", "git-scm.com/downloads"):
+        assert installing not in out
     if to_raise:
         assert "Stopped" in out
 

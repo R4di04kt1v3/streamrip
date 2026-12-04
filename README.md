@@ -16,6 +16,27 @@ your playlists between Spotify, Tidal and CSV. From the command line or in your
 browser.
 
 > [!IMPORTANT]
+> **This is `streamrip-navidrome`, a downstream fork.** It is
+> [Stensel8/streamrip](https://opencommit.eu/Stensel8/streamrip) — itself a fork
+> of [nathom/streamrip](https://github.com/nathom/streamrip) — plus a Navidrome
+> integration: compare a Navidrome library with a provider's catalogue, see what
+> is missing, and download only that, through streamrip's own pipeline. Every
+> upstream feature is unchanged and still there.
+>
+> - Version: upstream's release plus this fork's revision, `2.8.4+navidrome.1`.
+>   `streamrip-navidrome --version` prints it, so an installation of the original
+>   and one of this fork are never confused.
+> - Install beside an existing streamrip, not over it:
+>   `pipx install --suffix=-navidrome streamrip-2.8.4+navidrome.1-py3-none-any.whl`
+> - The fork keeps its own state in `~/.config/streamrip-navidrome/`; a stock
+>   installation's configuration, databases and logins are never touched.
+> - [docs/navidrome.md](docs/navidrome.md) is the guide to the integration;
+>   [docs/packaging.md](docs/packaging.md) covers building, installing,
+>   upgrading and running it as a service.
+> - Upstream's licence and copyright notices are kept as they are; this fork's
+>   changes are under the same terms (AGPL-3.0-only AND GPL-3.0-only).
+
+> [!IMPORTANT]
 > GitHub has taken repositories down before, so streamrip lives in three places.
 > Bookmark them:
 > - **[opencommit.eu/Stensel8/streamrip](https://opencommit.eu/Stensel8/streamrip)**
