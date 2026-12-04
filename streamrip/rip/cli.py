@@ -28,6 +28,7 @@ lazy from tomlkit.exceptions import ParseError
 from .. import __version__
 from ..config import DEFAULT_CONFIG_PATH, PACES
 from .accounts_cli import accounts, login, logout, verify
+from .navidrome_cli import navidrome
 from .options import SOURCES, finish, previewable, sources_callback
 from .playlist_cli import playlist
 from .stopping import terminate
@@ -216,6 +217,12 @@ def _git_note() -> str:
     )
 
 
+#: Whether this build is the Navidrome fork of streamrip (`2.8.4+navidrome.1`).
+#: Its update notice names the fork's own upgrades, and never prints a command
+#: that would install an unmodified upstream release over it.
+is_fork = "+" in __version__
+
+
 def _print_update_notice(
     latest_version: str,
     notes: str | None,
@@ -223,7 +230,27 @@ def _print_update_notice(
     host: str = GITHUB_HOST,
     wheel_url: str | None = None,
 ) -> None:
-    """Print the available-update message and its release notes, if any."""
+    """Print the available-update message and its release notes, if any.
+
+    A newer *upstream* release is news here, not an instruction: this build is
+    the Navidrome fork (2.8.4+navidrome.1), and installing upstream's wheel over
+    it would replace the fork with a version that has none of the integration.
+    So the fork says what is newer and where its own upgrades come from, and
+    prints no command that would install the original.
+    """
+    if is_fork:
+        err_console.print(
+            f"[green]Upstream streamrip [cyan]v{latest_version}[/cyan] is out;"
+            f"[/green] this is streamrip [cyan]v{__version__}[/cyan] (the Navidrome"
+            " fork), installed in "
+            f"[cyan]{escape(sys.prefix)}[/cyan].\n"
+            "Upgrade the fork from its own releases; do not install upstream's"
+            " wheel over it.\n"
+        )
+        if notes:
+            notes = "".join(c for c in notes if c.isprintable() or c in "\n\t")
+            err_console.print(Markdown(notes))
+        return
     cmd = _upgrade_command(
         latest_version, is_release=is_release, host=host, wheel_url=wheel_url
     )
@@ -1159,6 +1186,7 @@ async def latest_streamrip_version(
 
 
 rip.add_command(playlist)
+rip.add_command(navidrome)
 for _command in (accounts, login, logout, verify):
     rip.add_command(_command)
 
