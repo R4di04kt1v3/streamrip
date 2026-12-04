@@ -164,6 +164,17 @@ class Runner:
         finally:
             self.config.save_file()
 
+    def exclusive(self, job: Job, work: Callable[[], str]) -> str:
+        """Run `work()` in the downloads' turn, and return what it says.
+
+        A scan or a Navidrome download asks the same services a download does,
+        and must wait for the one before it for the same reason: two runs at
+        once fight over one account's rate limits. `work` does its own
+        `self.call(...)`; this only takes the turn and shows the log on `job`.
+        """
+        with self._working(job):
+            return work()
+
     def repair(self, job: Job, flat: bool = False) -> str:
         """Retry what failed before (see `streamrip repair`)."""
         with self._working(job):

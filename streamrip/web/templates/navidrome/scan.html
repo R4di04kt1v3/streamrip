@@ -1,0 +1,136 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Scan{% endblock %}
+
+{% block page %}
+{{ head("Scan", "Compare the library with a music service and write a report. Nothing is downloaded, and a scan runs as a job, so this page can be left.") }}
+
+{% if not configured %}
+  <p class="card nd-error"><strong>Navidrome is not configured.</strong> {{ problem }}</p>
+{% endif %}
+
+<form method="post" action="{{ url_for('navidrome.scan_start') }}" class="card nd-form">
+  <div class="nd-row">
+    <label>
+      <span class="label">Provider</span>
+      <select name="source">
+        {% for name in sources %}
+          <option value="{{ name }}"{% if form.get("source") == name %} selected{% endif %}>{{ name|capitalize }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="label">What to scan</span>
+      <select name="mode">
+        <option value="all"{% if form.get("mode") in [None, "", "all"] %} selected{% endif %}>The whole library</option>
+        <option value="starred"{% if form.get("mode") == "starred" %} selected{% endif %}>The starred artists</option>
+        <option value="artists"{% if form.get("mode") == "artists" %} selected{% endif %}>Artists I name</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="nd-row">
+    <label>
+      <span class="label">Artists, by name (one per line)</span>
+      <textarea name="artists" rows="3" placeholder="Sample Artist&#10;Third Artist">{{ form.get("artists") or "" }}</textarea>
+    </label>
+    <label>
+      <span class="label">Artists, by library id (one per line)</span>
+      <textarea name="artist_ids" rows="3">{{ form.get("artist_ids") or "" }}</textarea>
+    </label>
+    <label>
+      <span class="label">Provider artist ids (one per line)</span>
+      <textarea name="remote_ids" rows="3" placeholder="1234567">{{ form.get("remote_ids") or "" }}</textarea>
+      <span class="nd-note">With a name as well, this scans an artist the library does not have.</span>
+    </label>
+  </div>
+
+  <fieldset class="nd-fieldset">
+    <legend class="label">Release types to include</legend>
+    {% set scan = facts.scan or {} %}
+    <label class="nd-check"><input type="checkbox" name="include_albums" value="1"{% if scan.get("include_albums", True) %} checked{% endif %}> Albums</label>
+    <label class="nd-check"><input type="checkbox" name="include_singles" value="1"{% if scan.get("include_singles", True) %} checked{% endif %}> Singles</label>
+    <label class="nd-check"><input type="checkbox" name="include_eps" value="1"{% if scan.get("include_eps", True) %} checked{% endif %}> EPs</label>
+    <label class="nd-check"><input type="checkbox" name="include_live" value="1"{% if scan.get("include_live", True) %} checked{% endif %}> Live</label>
+    <label class="nd-check"><input type="checkbox" name="include_remixes" value="1"{% if scan.get("include_remixes", True) %} checked{% endif %}> Remixes</label>
+    <label class="nd-check"><input type="checkbox" name="include_compilations" value="1"{% if scan.get("include_compilations", False) %} checked{% endif %}> Compilations</label>
+    <span class="nd-note">Filtering happens during the comparison. The provider's own catalog is always read whole.</span>
+  </fieldset>
+
+  <div class="nd-row">
+    <label class="nd-check">
+      <input type="checkbox" name="verify_library" value="1"{% if scan.get("verify_library", True) %} checked{% endif %}>
+      Read the whole library first (recommended)
+    </label>
+    <label class="nd-check"><input type="checkbox" name="refresh" value="1"> Read from the service again, ignoring the cache</label>
+    <label class="nd-check"><input type="checkbox" name="no_cache" value="1"> Do not read or write the cache at all</label>
+  </div>
+  <p class="nd-note">
+    With the whole library read, a release missing from one artist's own records is still
+    found under another artist, a collaboration or a compilation. Without it a scan is
+    faster and its absence claims reach only that artist.
+  </p>
+
+  <div class="nd-row">
+    <label>
+      <span class="label">Stop after this many track reads (optional)</span>
+      <input type="number" name="max_track_reads" min="0" value="{{ form.get('max_track_reads') or '' }}">
+    </label>
+    <label>
+      <span class="label">At most this many artists (optional)</span>
+      <input type="number" name="limit" min="1" value="{{ form.get('limit') or '' }}">
+    </label>
+  </div>
+
+  <p class="nd-actions">
+    <button type="submit" class="btn btn-primary">Start the scan</button>
+    <span class="nd-note">Reading the library takes a few seconds; a cold scan of one artist, a minute or two.</span>
+  </p>
+</form>
+
+<section class="card">
+  <h2 class="nd-h2">Looking for an artist id</h2>
+  <p class="nd-note">
+    A name search is one request per submit, and it chooses nothing: if several artists match,
+    paste the id of the one you mean into the form above.
+  </p>
+  <form method="post" action="{{ url_for('navidrome.scan_resolve') }}" class="nd-row">
+    <label>
+      <span class="label">Provider</span>
+      <select name="source">
+        {% for name in sources %}
+          <option value="{{ name }}"{% if (searched or {}).get("source") == name %} selected{% endif %}>{{ name|capitalize }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="label">Artist name</span>
+      <input type="text" name="artist" value="{{ (searched or {}).get('name') or '' }}" placeholder="Sample Artist">
+    </label>
+    <p class="nd-actions"><button type="submit" class="btn">Search</button></p>
+  </form>
+
+  {% if searched %}
+    <h3 class="nd-h3">{{ candidates|length }} candidate(s) for “{{ searched.name }}” on {{ searched.source|capitalize }}</h3>
+    {% if candidates %}
+      <div class="nd-scroll">
+        <table class="nd-table">
+          <thead><tr><th>Artist</th><th>Provider id</th><th>Albums</th></tr></thead>
+          <tbody>
+            {% for artist in candidates %}
+              <tr>
+                <td class="nd-title">{{ artist.name }}</td>
+                <td><code>{{ artist.id }}</code></td>
+                <td class="nd-note">{{ artist.album_count if artist.album_count is not none else "" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="nd-note">None of them is chosen for you: an id above belongs in “Provider artist ids”.</p>
+    {% else %}
+      <p class="nd-note">The search returned nothing. That is a successful, empty answer, not a failure.</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,77 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Compare reports{% endblock %}
+
+{% block page %}
+{{ head("Compare two reports", "What changed between two scans, and how far the change can be believed.") }}
+
+{% if change %}
+  <section class="card">
+    <p class="nd-sub">{{ change.before }} → {{ change.after }}</p>
+    {% if change.comparable %}
+      {{ badge("comparable", "ok") }}
+    {% else %}
+      {{ badge("not comparable", "warn") }}
+      <ul class="nd-list">
+        {% for reason in change.reasons %}<li class="nd-note">{{ reason }}</li>{% endfor %}
+      </ul>
+      <p class="nd-note">
+        A difference between these two is not evidence that the library or the catalog
+        changed: what they saw is not the same thing.
+      </p>
+    {% endif %}
+    {% for line in change.notes %}<p class="nd-note">{{ line }}</p>{% endfor %}
+  </section>
+
+  <div class="nd-grid">
+    <section class="card">
+      <h2 class="nd-h2">Newly listed releases ({{ change.new_releases|length }})</h2>
+      <ul class="nd-list">{% for item in change.new_releases %}<li>{{ item.title or item.id }} {{ badge(item.state, item.state) }}</li>{% endfor %}</ul>
+    </section>
+    <section class="card">
+      <h2 class="nd-h2">No longer listed ({{ change.releases_no_longer_listed|length }})</h2>
+      <ul class="nd-list">{% for item in change.releases_no_longer_listed %}<li>{{ item.title or item.id }} {{ badge(item.state, item.state) }}</li>{% endfor %}</ul>
+    </section>
+    <section class="card">
+      <h2 class="nd-h2">Newly missing recordings ({{ change.newly_missing_recordings|length }})</h2>
+      <ul class="nd-list">{% for item in change.newly_missing_recordings %}<li>{{ item.title or "untitled" }}</li>{% endfor %}</ul>
+    </section>
+    <section class="card">
+      <h2 class="nd-h2">Now present ({{ change.recordings_now_present|length }})</h2>
+      <ul class="nd-list">{% for item in change.recordings_now_present %}<li>{{ item.title or "untitled" }}</li>{% endfor %}</ul>
+    </section>
+    <section class="card">
+      <h2 class="nd-h2">Changed classification ({{ change.state_changes|length }})</h2>
+      <ul class="nd-list">
+        {% for item in change.state_changes %}
+          <li>{{ item.title or item.id }} {{ badge(item.before, item.before) }} → {{ badge(item.after, item.after) }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section class="card">
+      <h2 class="nd-h2">Availability ({{ change.availability_changes|length }})</h2>
+      <ul class="nd-list">
+        {% for item in change.availability_changes %}
+          <li>{{ item.title or item.id }}: {{ item.before }} → {{ item.after }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+  </div>
+
+  <p class="nd-actions"><a class="btn btn-small" href="{{ url_for('navidrome.reports_list') }}">All reports</a></p>
+{% else %}
+  <section class="card">
+    <form method="get" action="{{ url_for('navidrome.reports_diff') }}" class="nd-row">
+      <label>
+        <span class="label">Before</span>
+        <select name="a">{% for info in found %}<option value="{{ info.scan_id }}"{% if before == info.scan_id %} selected{% endif %}>{{ info.scan_id }} · {{ info.started_at }}</option>{% endfor %}</select>
+      </label>
+      <label>
+        <span class="label">After</span>
+        <select name="b">{% for info in found %}<option value="{{ info.scan_id }}"{% if after == info.scan_id %} selected{% endif %}>{{ info.scan_id }} · {{ info.started_at }}</option>{% endfor %}</select>
+      </label>
+      <p class="nd-actions"><button type="submit" class="btn">Compare</button></p>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

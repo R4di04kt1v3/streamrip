@@ -1,0 +1,25 @@
+{# Small pieces every page of the tab shares: a state badge and a page heading,
+   both copied from frontend/src/lib/ui/Badge.svelte and PageHead.svelte so the
+   classes are ones the interface's own stylesheet already defines. #}
+
+{% macro badge(text, state="") -%}
+  {%- set shade = {"ok": "border-ok/40 bg-ok/10 text-ok", "free": "border-accent/40 bg-accent/10 text-accent", "warn": "border-warn/40 bg-warn/10 text-warn", "error": "border-error/40 bg-error/10 text-error", "plain": "border-border text-muted"} -%}
+  <span class="inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium {{ shade[tone.get(state, 'plain')] }}">{{ text or "unknown" }}</span>
+{%- endmacro %}
+
+{% macro head(title, about="") -%}
+  <header class="mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h1 class="text-2xl font-semibold tracking-tight">{{ title }}</h1>
+    </div>
+    {% if about %}<p class="mt-1 max-w-3xl text-sm text-muted">{{ about }}</p>{% endif %}
+  </header>
+{%- endmacro %}
+
+{% macro id(text) -%}
+  <span class="nd-id">{{ text }}</span>
+{%- endmacro %}
+
+{% macro note(text) -%}
+  <p class="nd-note">{{ text }}</p>
+{%- endmacro %}

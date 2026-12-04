@@ -1,0 +1,199 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}{{ scan_id }}{% endblock %}
+
+{% block page %}
+{{ head("Scan " ~ scan_id, "Filtered and paginated in the browser's address: the stored report is never changed by reading it.") }}
+
+<section class="card">
+  <div class="nd-facts">
+    <div><b>{{ summary.status }}</b><span class="nd-note">status</span></div>
+    <div><b>{{ summary.mode }}</b><span class="nd-note">mode</span></div>
+    <div><b>{{ summary.source }}</b><span class="nd-note">provider</span></div>
+    <div><b>{{ summary.started_at }}</b><span class="nd-note">written</span></div>
+    <div><b>{{ summary.elapsed_seconds }}s</b><span class="nd-note">took</span></div>
+    <div><b>{{ summary.counts.get("artists", 0) }}</b><span class="nd-note">artists</span></div>
+    <div><b>{{ summary.counts.get("releases", 0) }}</b><span class="nd-note">releases</span></div>
+    <div><b>{{ summary.counts.get("missing_recordings", 0) }}</b><span class="nd-note">missing recordings</span></div>
+  </div>
+  <p class="nd-sub">
+    Library coverage: {{ summary.coverage.get("library") or "not established" }} ·
+    absence basis: {{ summary.coverage.get("absence_basis") or "artist" }} ·
+    schema {{ schema }}{% if schema < 2 %} (written before per-track evidence: its track lines are ids without reasons){% endif %}
+  </p>
+  {% if summary.cache %}
+    <p class="nd-sub">
+      Cache: {{ summary.cache.get("hits", 0) }} hit(s), {{ summary.cache.get("misses", 0) }} miss(es),
+      {{ "on" if summary.cache.get("enabled") else "off" }} ·
+      {{ summary.requests.get("provider_operations", 0) }} provider operation(s) (counted per operation, not per HTTP request)
+    </p>
+  {% endif %}
+  <p class="nd-actions">
+    <a class="btn btn-small btn-primary" href="{{ url_for('navidrome.select_form', scan_id=scan_id) }}">Choose from this report</a>
+    <a class="btn btn-small" href="{{ url_for('navidrome.report_json', scan_id=scan_id) }}">JSON</a>
+    <a class="btn btn-small" href="{{ url_for('navidrome.reports_list') }}">All reports</a>
+  </p>
+</section>
+
+<section class="card">
+  <h2 class="nd-h2">Filter</h2>
+  <form method="get" action="{{ url_for('navidrome.report_page', scan_id=scan_id) }}" class="nd-form">
+    <div class="nd-row">
+      <label>
+        <span class="label">Artist</span>
+        <input type="text" name="artist" value="{{ filters.artist or '' }}" placeholder="any">
+      </label>
+      <label>
+        <span class="label">Release state</span>
+        <select name="state">
+          <option value="">any</option>
+          {% for state in states %}<option value="{{ state }}"{% if filters.album_state == state %} selected{% endif %}>{{ state }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="label">Recording state</span>
+        <select name="track_state">
+          <option value="">any</option>
+          {% for state in track_states %}<option value="{{ state }}"{% if filters.track_state == state %} selected{% endif %}>{{ state }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="label">Release type</span>
+        <input type="text" name="type" value="{{ filters.release_type or '' }}" placeholder="album, ep, live…">
+      </label>
+    </div>
+    <div class="nd-row">
+      <label class="nd-check"><input type="checkbox" name="missing_only" value="1"{% if filters.missing_only %} checked{% endif %}> Only what is missing</label>
+      <label class="nd-check"><input type="checkbox" name="uncertain_only" value="1"{% if filters.uncertain_only %} checked{% endif %}> Only what is uncertain</label>
+      <label class="nd-check"><input type="checkbox" name="unavailable_only" value="1"{% if filters.unavailable_only %} checked{% endif %}> Only what is unavailable</label>
+      <label class="nd-check"><input type="checkbox" name="failures_only" value="1"{% if filters.failures_only %} checked{% endif %}> Only artists with failures</label>
+    </div>
+    <p class="nd-actions">
+      <button type="submit" class="btn">Filter</button>
+      <a class="btn btn-small" href="{{ url_for('navidrome.report_page', scan_id=scan_id) }}">Clear</a>
+      <span class="nd-note">{{ filtered.counts.get("releases", 0) }} release(s) match</span>
+    </p>
+  </form>
+</section>
+
+{% if shown %}
+  <section class="card">
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead>
+          <tr><th>State</th><th>Release</th><th>Artist</th><th>Tracks</th><th>Why</th></tr>
+        </thead>
+        <tbody>
+          {% for entry, album in shown %}
+            <tr>
+              <td>{{ badge(album.state, album.state) }}</td>
+              <td>
+                <span class="nd-title">{{ album.title or album.id }}</span>
+                <div class="nd-id">{{ album.id }}</div>
+                <div class="nd-note">
+                  {% if album.year %}{{ album.year }} · {% endif %}
+                  {{ album.release_types|join(", ") if album.release_types else "type unknown" }}
+                  {% if album.edition %} · {{ album.edition }}{% endif %}
+                  {% if album.upc %} · {{ album.upc }}{% endif %}
+                </div>
+              </td>
+              <td class="nd-sub">
+                {{ (entry.remote or {}).get("name") or (entry.local or {}).get("name") or "" }}
+                {% if entry.local %}<div class="nd-id">local {{ entry.local.id }}</div>{% endif %}
+              </td>
+              <td class="nd-note">
+                {{ album.confirmed }} confirmed
+                {% if album.missing %}· {{ album.missing|length }} missing{% endif %}
+                {% if album.unresolved %}· {{ album.unresolved|length }} ambiguous{% endif %}
+                {% if not album.tracks_inspected %}· tracks not inspected{% endif %}
+              </td>
+              <td class="nd-sub">
+                {% for reason in album.reasons %}<div>{{ reason }}</div>{% endfor %}
+                {% if album.evidence %}
+                  <details class="nd-details">
+                    <summary>evidence</summary>
+                    <ul class="nd-list">
+                      {% for item in album.evidence %}<li class="nd-note">{{ item.kind }} ({{ item.weight }}): {{ item.detail }}</li>{% endfor %}
+                    </ul>
+                  </details>
+                {% endif %}
+                {% if album.tracks %}
+                  <details class="nd-details">
+                    <summary>{{ album.tracks|length }} track line(s)</summary>
+                    <ul class="nd-list">
+                      {% for track in album.tracks %}
+                        <li>
+                          {{ badge(track.state, track.state) }}
+                          {{ track.title or track.id }}
+                          <span class="nd-id">
+                            {{ track.id }}{% if track.isrc %} · {{ track.isrc }}{% endif %}
+                            {% if track.disc_number is not none %}{% if track.track_number is not none %} · {{ track.disc_number }}.{{ track.track_number }}{% endif %}{% endif %}
+                            {% if track.duration_ms %} · {{ (track.duration_ms / 1000)|round|int }}s{% endif %}
+                            {% if track.local_id %} · local {{ track.local_id }}{% endif %}
+                          </span>
+                          {% if track.evidence %}
+                            <div class="nd-note">
+                              {% for item in track.evidence %}{{ item.kind }} ({{ item.weight }}) {{ item.detail }}{% if not loop.last %} · {% endif %}{% endfor %}
+                            </div>
+                          {% endif %}
+                        </li>
+                      {% endfor %}
+                    </ul>
+                  </details>
+                {% else %}
+                  <span class="nd-note">its tracks were not inspected: no per-track result is claimed</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if pages > 1 %}
+      <p class="nd-actions">
+        {% if page > 1 %}
+          <a class="btn btn-small" href="{{ url_for('navidrome.report_page', scan_id=scan_id, page=page - 1, **called) }}">Previous</a>
+        {% endif %}
+        <span class="nd-note">page {{ page }} of {{ pages }} · {{ total }} release(s)</span>
+        {% if page < pages %}
+          <a class="btn btn-small" href="{{ url_for('navidrome.report_page', scan_id=scan_id, page=page + 1, **called) }}">Next</a>
+        {% endif %}
+      </p>
+    {% endif %}
+  </section>
+{% else %}
+  <p class="card nd-note">Nothing matches this filter.</p>
+{% endif %}
+
+{% if with_recordings %}
+  <section class="card">
+    <h2 class="nd-h2">Missing recordings</h2>
+    {{ note("One line per recording, not per release: the same recording on two editions is one thing.") }}
+    {% for entry in with_recordings %}
+      <h3 class="nd-h3">{{ (entry.remote or {}).get("name") or (entry.local or {}).get("name") }}</h3>
+      <ul class="nd-list">
+        {% for recording in entry.missing_recordings %}
+          <li>
+            {{ recording.title or "untitled" }}
+            <span class="nd-id">
+              {% if recording.isrc %}{{ recording.isrc }}{% endif %}
+              {% for release in recording.releases %}{{ " · " if not loop.first }}{{ release.title or release.id }}{% endfor %}
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% endfor %}
+  </section>
+{% endif %}
+
+{% if summary.notes or summary.failures %}
+  <section class="card">
+    <h2 class="nd-h2">What the scan said about itself</h2>
+    {% for line in summary.notes %}<p class="nd-note">{{ line }}</p>{% endfor %}
+    {% for failure in summary.failures %}
+      <p class="nd-sub">{{ failure.kind }} · {{ failure.entity }}: {{ failure.detail }}</p>
+    {% endfor %}
+  </section>
+{% endif %}
+{% endblock %}

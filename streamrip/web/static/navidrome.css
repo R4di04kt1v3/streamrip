@@ -1,0 +1,338 @@
+/* The few components the Navidrome tab needs and the interface's own stylesheet
+   has no class for. Everything else comes from that stylesheet: the tokens
+   (--color-page, --color-surface, --color-border, --color-accent, …), the
+   `.card`, `.btn` and `.label` components, and the dark palette. Nothing here
+   invents a colour: each one is read from the build's own custom properties. */
+
+:root {
+  --nd-gap: 1rem;
+}
+
+.nd-tabs {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.nd-tabs a {
+  flex: none;
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.nd-tabs a:hover {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+.nd-tabs a[aria-current="page"] {
+  background: var(--color-line);
+  color: var(--color-text);
+}
+
+@media (min-width: 768px) {
+  .nd-tabs {
+    display: none;
+  }
+}
+
+/* The sections of the tab: Discover, Artists, Scans, History, Settings. */
+.nd-sections {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem 0;
+}
+
+.nd-sections a {
+  flex: none;
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.nd-sections a:hover {
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.nd-sections a[aria-current="page"] {
+  background: var(--color-line);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.nd-grid {
+  display: grid;
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--nd-gap);
+  margin-bottom: var(--nd-gap);
+}
+
+.nd-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nd-gap);
+  margin-bottom: 0.75rem;
+}
+
+.nd-row > label,
+.nd-row > p {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.nd-form label {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.nd-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-text);
+}
+
+.nd-fieldset {
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  margin: 0 0 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  align-items: center;
+}
+
+.nd-fieldset legend {
+  padding: 0 0.35rem;
+}
+
+.nd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.nd-scroll {
+  overflow-x: auto;
+}
+
+.nd-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.nd-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-muted);
+  padding: 0.4rem 0.75rem 0.4rem 0;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.nd-table td {
+  padding: 0.55rem 0.75rem 0.55rem 0;
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: top;
+}
+
+.nd-table tbody tr:hover td {
+  background: color-mix(in oklab, var(--color-raised) 55%, transparent);
+}
+
+.nd-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.nd-id {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.nd-sub {
+  font-size: 0.84rem;
+  color: var(--color-muted);
+  margin: 0.35rem 0;
+  overflow-wrap: anywhere;
+}
+
+.nd-note {
+  font-size: 0.8rem;
+  color: var(--color-muted);
+  margin: 0.35rem 0;
+}
+
+.nd-h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1.25rem 0 0.5rem;
+}
+
+/* The first heading of a card needs no room above it. */
+.card > .nd-h2:first-child,
+.card > .nd-h1:first-child {
+  margin-top: 0;
+}
+
+.nd-h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.nd-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.nd-facts > div {
+  min-width: 6rem;
+}
+
+.nd-facts b {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.nd-list {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.35rem 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.nd-log {
+  display: grid;
+  gap: 0.15rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.nd-log-warning {
+  color: var(--color-warn);
+}
+
+.nd-log-error {
+  color: var(--color-error);
+}
+
+.nd-error {
+  border-left: 3px solid var(--color-error);
+  padding-left: 0.75rem;
+}
+
+.nd-warn {
+  border-left: 3px solid var(--color-warn);
+  padding-left: 0.75rem;
+}
+
+.nd-ok {
+  border-left: 3px solid var(--color-ok);
+  padding-left: 0.75rem;
+}
+
+/* How far a job is: the interface's own gradient, in this tab's own bar. */
+.nd-bar {
+  height: 0.375rem;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-border);
+  margin: 0.75rem 0;
+}
+
+.nd-bar-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background-image: linear-gradient(90deg, #ac83d0, #4dbfc8);
+  transition: width 300ms;
+}
+
+/* A finished job: the whole bar, still. */
+.nd-bar-fill.nd-full {
+  width: 100%;
+  animation: none;
+}
+
+/* A bar with no known end slides, as `frontend/src/lib/ui/Bar.svelte` does. */
+.nd-bar-fill.nd-unknown {
+  width: 40%;
+  animation: nd-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes nd-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nd-bar-fill.nd-unknown {
+    animation: none;
+    width: 100%;
+    opacity: 0.4;
+  }
+}
+
+details.nd-details > summary {
+  cursor: pointer;
+  color: var(--color-accent);
+  font-size: 0.8rem;
+}
+
+details.nd-details {
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 640px) {
+  .nd-facts {
+    gap: 0.75rem;
+  }
+
+  .nd-facts b {
+    font-size: 1rem;
+  }
+
+  .nd-row > label,
+  .nd-row > p {
+    flex: 1 1 100%;
+  }
+}

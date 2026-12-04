@@ -1,0 +1,96 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}{{ selection_id }}{% endblock %}
+
+{% block page %}
+{{ head("Selection " ~ selection_id, "A proposal, written from a scan. Checking it reads the library and asks the provider; nothing is fetched until you confirm what that check shows.") }}
+
+<section class="card">
+  <div class="nd-facts">
+    <div><b>{{ summary.releases }}</b><span class="nd-note">release(s)</span></div>
+    <div><b>{{ summary.tracks }}</b><span class="nd-note">recording(s)</span></div>
+    <div><b>{{ summary.source or "?" }}</b><span class="nd-note">provider</span></div>
+    <div><b>{{ summary.created_at }}</b><span class="nd-note">written</span></div>
+  </div>
+  <p class="nd-sub">
+    From the scan <a class="link" href="{{ url_for('navidrome.report_page', scan_id=summary.scan_id) }}">{{ summary.scan_id }}</a>
+    · provenance: {{ provenance.get("origin") or "unstated" }}{% if provenance.get("command") %} ({{ provenance.get("command") }}){% endif %}
+    {% if not summary.interactive %} · written for a script, not chosen in a terminal{% endif %}
+  </p>
+  {% if provenance.get("note") %}<p class="nd-note">{{ provenance.get("note") }}</p>{% endif %}
+
+  {% if problems %}
+    <p class="nd-error"><strong>This plan cannot be used.</strong></p>
+    <ul class="nd-list">{% for problem in problems %}<li class="nd-note">{{ problem }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="nd-ok">It still reads as a valid plan.</p>
+  {% endif %}
+
+  {% if running %}
+    <p class="nd-warn">
+      A {{ running.kind|replace("navidrome-", "") }} job of this tab is running:
+      <a class="link" href="{{ url_for('navidrome.job_page', job_id=running.id) }}">follow it</a>.
+      One at a time, so this waits for it.
+    </p>
+  {% endif %}
+
+  <p class="nd-actions">
+    <form method="post" action="{{ url_for('navidrome.plan_preview', selection_id=selection_id) }}">
+      <button type="submit" class="btn btn-primary"{% if problems %} disabled{% endif %}>Check it against the library and {{ summary.source|capitalize }}</button>
+    </form>
+    <span class="nd-note">Downloads go to <code>{{ folder }}</code> at the provider's configured quality.</span>
+  </p>
+</section>
+
+<section class="card">
+  <h2 class="nd-h2">Releases</h2>
+  {% if plan.get("releases") %}
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead><tr><th>Release</th><th>Album id</th><th>Artist</th><th>Classification</th><th>Type</th></tr></thead>
+        <tbody>
+          {% for entry in plan.get("releases") %}
+            <tr>
+              <td class="nd-title">{{ entry.get("title") or entry.get("album_id") }}</td>
+              <td><span class="nd-id">{{ entry.get("album_id") }}</span></td>
+              <td class="nd-sub">{{ entry.get("artist") or "" }}</td>
+              <td>{{ badge(entry.get("state"), entry.get("state")) }}</td>
+              <td class="nd-note">{{ (entry.get("release_types") or [])|join(", ") }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="nd-note">No releases: only individual recordings are proposed.</p>
+  {% endif %}
+
+  <h2 class="nd-h2">Recordings</h2>
+  {% if plan.get("tracks") %}
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead><tr><th>Recording</th><th>Track id</th><th>Release</th><th>Classification</th></tr></thead>
+        <tbody>
+          {% for entry in plan.get("tracks") %}
+            <tr>
+              <td class="nd-title">{{ entry.get("title") or entry.get("track_id") }}</td>
+              <td><span class="nd-id">{{ entry.get("track_id") }}</span></td>
+              <td class="nd-note">{{ entry.get("album_title") or entry.get("album_id") }}</td>
+              <td>{{ badge(entry.get("state"), entry.get("state")) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="nd-note">A recording is downloaded on its own: it is never widened to its release.</p>
+  {% else %}
+    <p class="nd-note">None.</p>
+  {% endif %}
+
+  {% for line in plan.get("notes") or [] %}<p class="nd-note">{{ line }}</p>{% endfor %}
+  <p class="nd-actions">
+    <a class="btn btn-small" href="{{ url_for('navidrome.plan_json', selection_id=selection_id) }}">JSON</a>
+    <a class="btn btn-small" href="{{ url_for('navidrome.plans_list') }}">All selections</a>
+  </p>
+</section>
+{% endblock %}

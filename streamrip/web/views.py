@@ -45,6 +45,7 @@ lazy from ..rip.main import Main
 lazy from ..sync.models import Track
 lazy from .jobs import Job
 lazy from .logins import BrowserLogin, QobuzLogin
+lazy from .navidrome import job_view
 
 pages = Blueprint("pages", __name__)
 # What belongs to one playlist service lives under /playlists/spotify/... or
@@ -161,7 +162,18 @@ def job_running() -> Response:
 
 @pages.get("/jobs/<job_id>")
 def job_status(job_id: str) -> Response:
-    return jsonify(find_job(job_id).to_json())
+    """A job as its page draws it.
+
+    The Navidrome tab's own jobs are followed through here too (the tab reuses
+    the interface's job helper), so they carry how a finished run is drawn: a
+    sentence about the outcome, every step done, a bar with no work left. Their
+    `text` alone is the step the job was on when it ended.
+    """
+    job = find_job(job_id)
+    document = job.to_json()
+    if job.kind.startswith("navidrome-"):
+        document["view"] = job_view(job)
+    return jsonify(document)
 
 
 @pages.get("/jobs/<job_id>/unmatched.csv")
@@ -433,7 +445,7 @@ def _folder(value, what: str, default: Path) -> Path:
     )
     # Normalized as text, and checked, before it is made a Path: what CodeQL
     # takes as the check. With a separator at the end, a root is in itself and
-    # "/home/sten2" is not in "/home/sten".
+    # "/home/alice2" is not in "/home/alice".
     given = str(value or "").strip() or str(default)
     path = os.path.abspath(os.path.expanduser(given)) + os.sep  # noqa: PTH100, PTH111
     roots = [Path.home()]

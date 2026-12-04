@@ -1,0 +1,129 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}{{ job.title }}{% endblock %}
+
+{% block page %}
+{{ head(job.title, "A job of this tab. It runs outside this page, so the page can be reloaded or left.") }}
+
+<section class="card" id="nd-job" data-job="{{ job.id }}" data-status="{{ job.status }}">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="nd-h2">{{ job.kind|replace("navidrome-", "")|capitalize }}</h2>
+    <span id="nd-job-status">{{ badge(job.status, job.status) }}</span>
+    <span class="nd-note" id="nd-job-elapsed">{{ job.finished and (job.finished - job.started)|round(1) or "" }}</span>
+  </div>
+
+  {# A finished job's bar is full, and its words are what it finished — never the
+     step it happened to be on when it ended. #}
+  <div class="nd-bar" role="progressbar" aria-label="Progress"
+       aria-valuenow="{{ view.progress.done if view.progress.total else None }}">
+    <div class="nd-bar-fill{% if not view.running %} nd-full{% endif %}" id="nd-bar"
+         data-done="{{ view.progress.done }}"
+         data-total="{{ view.progress.total if view.progress.total is not none else '' }}"></div>
+  </div>
+
+  <p id="nd-job-text" class="nd-sub {{ 'nd-ok' if view.finished and not view.failed else 'nd-error' if view.failed else '' }}">{{ view.headline }}</p>
+  <p id="nd-job-facts" class="nd-sub">{{ job.message }}</p>
+
+  <dl class="nd-facts" id="nd-job-extra">
+    {% for key, value in job.extra.items() %}
+      {% if key not in ("token", "preview") %}
+        <div><b>{{ value }}</b><span class="nd-note">{{ key|replace("_", " ") }}</span></div>
+      {% endif %}
+    {% endfor %}
+  </dl>
+
+  {% if job.status == "running" %}
+    <form method="post" action="{{ url_for('navidrome.job_cancel', job_id=job.id) }}" class="nd-actions">
+      <button type="submit" class="btn btn-small">Cancel</button>
+      <span class="nd-note">What is already done is kept, and a cancelled scan is reported as cancelled.</span>
+    </form>
+  {% endif %}
+
+  {% if job.status == "done" and job.extra.get("scan_id") %}
+    <p class="nd-actions">
+      <a class="btn btn-small btn-primary" href="{{ url_for('navidrome.report_page', scan_id=job.extra.scan_id) }}">Open the report</a>
+      <a class="btn btn-small" href="{{ url_for('navidrome.select_form', scan_id=job.extra.scan_id) }}">Choose from it</a>
+    </p>
+  {% endif %}
+  {% if job.status == "done" and job.extra.get("execution_id") %}
+    <p class="nd-actions">
+      <a class="btn btn-small btn-primary" href="{{ url_for('navidrome.execution_page', execution_id=job.extra.execution_id) }}">Open the execution</a>
+    </p>
+  {% endif %}
+</section>
+
+{% if preview %}
+  <section class="card">
+    <h2 class="nd-h2">What a download would do</h2>
+    <p class="nd-sub">
+      {{ preview.totals.executable }} of {{ preview.totals.targets }} target(s) can be downloaded,
+      {{ preview.totals.refused }} refused · provider {{ preview.provider_checked and "checked" or "not checked" }}
+    </p>
+    <p class="nd-sub">Destination <code>{{ preview.destination }}</code></p>
+    <p class="nd-sub">
+      Quality:
+      {% if preview.quality %}
+        {{ preview.quality.get("source") }} {{ preview.quality.get("level") }}
+        {% if preview.quality.get("label") %}({{ preview.quality.get("label") }}){% endif %}
+      {% else %}
+        the provider's own default
+      {% endif %}
+    </p>
+    <p class="nd-sub">
+      Library: {{ preview.inventory.get("releases", 0) }} release(s),
+      {{ preview.inventory.get("tracks", 0) }} track(s),
+      {{ "verified" if preview.inventory.get("verified") else "not verified" }}
+    </p>
+
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead><tr><th>State</th><th>Target</th><th>Why</th></tr></thead>
+        <tbody>
+          {% for target in preview.targets %}
+            <tr>
+              <td>{{ badge(target.state, target.state) }}</td>
+              <td>
+                <span class="nd-title">{{ target.title or target.id }}</span>
+                <div class="nd-id">{{ target.kind }} {{ target.id }}{% if target.album_id and target.album_id != target.id %} · {{ target.album_id }}{% endif %}</div>
+              </td>
+              <td class="nd-sub">
+                {{ target.detail }}
+                {% if target.missing %}<div class="nd-note">{{ target.missing|length }} recording(s) still missing</div>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% for line in preview.notes %}<p class="nd-note">{{ line }}</p>{% endfor %}
+
+    {% if preview.totals.executable %}
+      <form method="post" action="{{ url_for('navidrome.plan_download', selection_id=preview.selection_id) }}" class="nd-actions">
+        <input type="hidden" name="token" value="{{ job.extra.token }}">
+        <button type="submit" class="btn btn-primary">Download {{ preview.totals.executable }} target(s) now</button>
+        <span class="nd-note">
+          This confirmation belongs to this preview: the library and the service are checked
+          again before anything is fetched, and this page cannot be used twice.
+        </span>
+      </form>
+    {% else %}
+      <p class="nd-note">Nothing here can be downloaded: every target was refused, and the reasons are above.</p>
+    {% endif %}
+  </section>
+{% endif %}
+
+<section class="card">
+  <h2 class="nd-h2">Log</h2>
+  {% if job.log %}
+    <ul class="nd-log" id="nd-job-log">
+      {% for level, line in job.log %}
+        <li class="nd-log-{{ level }}">{{ line }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="nd-note">Nothing logged yet.</p>
+  {% endif %}
+  <p class="nd-actions"><a class="btn btn-small" href="{{ url_for('navidrome.discover') }}">Back to Discover</a></p>
+</section>
+{% endblock %}

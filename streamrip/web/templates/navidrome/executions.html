@@ -1,0 +1,38 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Executions{% endblock %}
+
+{% block page %}
+{{ head("Executions", "What came of a confirmed download. A target is only in Navidrome once a later scan says so.") }}
+
+{% if found %}
+  <section class="card">
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead><tr><th>Execution</th><th>When</th><th>Status</th><th>Fetched</th><th>Targets</th><th>Selection</th><th></th></tr></thead>
+        <tbody>
+          {% for info in found %}
+            {% set facts = summaries.get(info.execution_id) or {} %}
+            <tr>
+              <td><a href="{{ url_for('navidrome.execution_page', execution_id=info.execution_id) }}">{{ info.execution_id }}</a></td>
+              <td class="nd-note">{{ info.started_at }}</td>
+              <td>
+                {{ badge(info.status, info.status) }}
+                {% if facts.get("limited") %}{{ badge("limited", "warn") }}{% endif %}
+                {% if facts.get("failed") %}{{ badge(facts.get("failed") ~ " failed", "error") }}{% endif %}
+              </td>
+              <td class="nd-note">{{ info.downloaded }}</td>
+              <td class="nd-note">{{ info.targets }}</td>
+              <td class="nd-note">{{ info.selection_id }}</td>
+              <td class="nd-note"><a href="{{ url_for('navidrome.execution_json', execution_id=info.execution_id) }}">json</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{ note("A run that stopped at its own limit is marked limited: nothing went wrong, and the rest is still to do.") }}
+  </section>
+{% else %}
+  <p class="card nd-note">Nothing has been downloaded from a selection yet.</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Selections{% endblock %}
+
+{% block page %}
+{{ head("Selections", "Saved plans. A plan is what was missing when it was written, not proof that it still is.") }}
+
+{% if found %}
+  <section class="card">
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead><tr><th>Selection</th><th>Written</th><th>Provider</th><th>From scan</th><th>Releases</th><th>Tracks</th><th></th></tr></thead>
+        <tbody>
+          {% for info in found %}
+            <tr>
+              <td><a href="{{ url_for('navidrome.plan_page', selection_id=info.selection_id) }}">{{ info.selection_id }}</a></td>
+              <td class="nd-note">{{ info.created_at }}</td>
+              <td class="nd-note">{{ info.source }}</td>
+              <td class="nd-note">{{ info.scan_id }}</td>
+              <td class="nd-note">{{ info.releases }}</td>
+              <td class="nd-note">{{ info.tracks }}</td>
+              <td class="nd-note"><a href="{{ url_for('navidrome.plan_json', selection_id=info.selection_id) }}">json</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% else %}
+  <p class="card nd-note">
+    No selections yet: <a class="link" href="{{ url_for('navidrome.reports_list') }}">open a report</a>
+    and choose what is missing from it.
+  </p>
+{% endif %}
+{% endblock %}

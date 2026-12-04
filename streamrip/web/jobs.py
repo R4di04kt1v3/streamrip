@@ -44,6 +44,12 @@ PHASES = frozendict(
         "plan": ("find",),
         "playlist-plan": ("read", "find"),
         "repair": ("find", "download"),
+        # The Navidrome tab: a scan reads the library, compares, writes a report;
+        # a preview checks a selection; a download fetches it.
+        "navidrome-search": ("find",),
+        "navidrome-scan": ("library", "compare", "report"),
+        "navidrome-preview": ("library", "check"),
+        "navidrome-download": ("check", "download"),
     }
 )
 SHOWN_MISSES = 50  # tracks not found that the page lists; the CSV has them all
@@ -91,6 +97,9 @@ class Job:
     pasteable: bool = False
     # A login's script, to run on the page the link opens (Qobuz, Deezer).
     script: str = ""
+    # Whatever a job counts that the fields above do not hold, as the page that
+    # started it reads them: a scan's releases, cache hits and provider calls.
+    extra: dict[str, Any] = field(default_factory=dict)
     # Its own steps, where they are not its kind's: Tidal's one login per lane.
     steps: tuple[str, ...] = ()
     started: float = field(default_factory=time.monotonic)
@@ -189,6 +198,7 @@ class Job:
             "link": self.link,
             "pasteable": self.pasteable,
             "script": self.script,
+            "extra": dict(self.extra),
         }
 
 

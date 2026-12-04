@@ -36,6 +36,8 @@ from .runner import AccountPausedError, Runner
 from .settings import settings_pages
 from .views import pages, playlist_pages
 lazy from ..config import Config
+lazy from .navidrome import navidrome_pages
+lazy from .navidrome_api import navidrome_api
 
 # Failures whose message is for the user, in a job or a request: a service
 # that refused or could not be reached, a full disk, a login that is missing.
@@ -166,4 +168,8 @@ def create_app(
     app.register_blueprint(library_pages)
     app.register_blueprint(playlist_pages)
     app.register_blueprint(settings_pages)
+    # The Navidrome tab: pages rendered by the blueprint, from the same modules
+    # the `navidrome` commands use. One page of the interface, not an app.
+    app.register_blueprint(navidrome_pages)
+    app.register_blueprint(navidrome_api)
     return app

@@ -1,0 +1,59 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Reports{% endblock %}
+
+{% block page %}
+{{ head("Reports", "What earlier scans wrote. Reading one asks no server and no provider.") }}
+
+{% if found %}
+  <section class="card">
+    <div class="nd-scroll">
+      <table class="nd-table">
+        <thead>
+          <tr><th>Scan</th><th>When</th><th>Mode</th><th>Provider</th><th>Status</th><th>Artists</th><th>Missing</th><th>Schema</th><th></th></tr>
+        </thead>
+        <tbody>
+          {% for info in found %}
+            <tr>
+              <td><a href="{{ url_for('navidrome.report_page', scan_id=info.scan_id) }}">{{ info.scan_id }}</a></td>
+              <td class="nd-note">{{ info.started_at }}</td>
+              <td class="nd-note">{{ info.mode }}</td>
+              <td class="nd-note">{{ info.source }}</td>
+              <td>{{ badge(info.status, info.status) }}</td>
+              <td class="nd-note">{{ info.artists }}</td>
+              <td class="nd-note">{{ info.missing_recordings }}</td>
+              <td class="nd-note">{{ info.schema or 1 }}{% if info.schema and info.schema < 2 %} (older){% endif %}</td>
+              <td class="nd-note">
+                <a href="{{ url_for('navidrome.select_form', scan_id=info.scan_id) }}">choose</a> ·
+                <a href="{{ url_for('navidrome.report_json', scan_id=info.scan_id) }}">json</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="nd-h2">Compare two</h2>
+    <form method="get" action="{{ url_for('navidrome.reports_diff') }}" class="nd-row">
+      <label>
+        <span class="label">Before</span>
+        <select name="a">
+          {% for info in found %}<option value="{{ info.scan_id }}">{{ info.scan_id }} · {{ info.started_at }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>
+        <span class="label">After</span>
+        <select name="b">
+          {% for info in found %}<option value="{{ info.scan_id }}">{{ info.scan_id }} · {{ info.started_at }}</option>{% endfor %}
+        </select>
+      </label>
+      <p class="nd-actions"><button type="submit" class="btn">Compare</button></p>
+    </form>
+    {{ note("Two scans are only comparable when they asked the same question of the same service: the comparison says so when they did not.") }}
+  </section>
+{% else %}
+  <p class="card nd-note">No reports yet. <a class="link" href="{{ url_for('navidrome.scan_form') }}">Start a scan.</a></p>
+{% endif %}
+{% endblock %}

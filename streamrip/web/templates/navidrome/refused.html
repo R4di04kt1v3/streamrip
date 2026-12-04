@@ -1,0 +1,14 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import head with context %}
+{% block title %}Not done{% endblock %}
+
+{% block page %}
+{{ head("That was not done", "Nothing was changed, and nothing was downloaded.") }}
+<section class="card">
+  <p class="nd-error">{{ message }}</p>
+  <p class="nd-actions">
+    <a class="btn btn-small" href="{{ url_for('navidrome.discover') }}">Back to Discover</a>
+    <a class="btn btn-small" href="/">Back to streamrip</a>
+  </p>
+</section>
+{% endblock %}

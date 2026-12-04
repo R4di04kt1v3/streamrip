@@ -1,0 +1,100 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}{{ execution_id }}{% endblock %}
+
+{% block page %}
+{{ head("Execution " ~ execution_id, "What streamrip's own download history says became of each target. It never says Navidrome now has them.") }}
+
+<section class="card">
+  <div class="nd-facts">
+    <div><b>{{ summary.status }}</b><span class="nd-note">status</span></div>
+    <div><b>{{ summary.counts.get("downloaded", 0) }}</b><span class="nd-note">downloaded</span></div>
+    <div><b>{{ summary.counts.get("already_present", 0) }}</b><span class="nd-note">already present</span></div>
+    <div><b>{{ summary.counts.get("skipped_by_history", 0) }}</b><span class="nd-note">in history</span></div>
+    <div><b>{{ summary.failed }}</b><span class="nd-note">failed</span></div>
+    <div><b>{{ summary.deferred }}</b><span class="nd-note">not attempted</span></div>
+    <div><b>{{ summary.elapsed_seconds }}s</b><span class="nd-note">took</span></div>
+  </div>
+
+  {% if summary.limited %}
+    <p class="nd-warn">
+      <strong>Limited run.</strong> {{ summary.run }} of {{ summary.executable }}
+      executable target(s) were fetched, and {{ summary.deferred }} were left by the
+      limit. That is not a failure; the rest is
+      still to do, and a retry proposes exactly those.
+    </p>
+  {% elif summary.failed %}
+    <p class="nd-error"><strong>{{ summary.failed }} target(s) failed.</strong> The reasons are on their lines below.</p>
+  {% endif %}
+  {% if summary.status == "cancelled" %}
+    <p class="nd-warn">It was cancelled: what it had finished is kept.</p>
+  {% endif %}
+
+  <p class="nd-sub">
+    Selection <a class="link" href="{{ url_for('navidrome.plan_page', selection_id=summary.selection_id) }}">{{ summary.selection_id }}</a>
+    · scan <a class="link" href="{{ url_for('navidrome.report_page', scan_id=summary.scan_id) }}">{{ summary.scan_id }}</a>
+    · provider {{ summary.source }}
+  </p>
+  {% if summary.destination %}<p class="nd-sub">Destination <code>{{ summary.destination }}</code></p>{% endif %}
+  {% if record.get("revalidation") %}
+    <p class="nd-sub">
+      Checked against {{ record.revalidation.library.get("releases", 0) }} local release(s) and
+      {{ record.revalidation.library.get("tracks", 0) }} track(s),
+      {{ "verified" if record.revalidation.library.get("verified") else "not verified" }};
+      provider {{ "asked again" if record.get("provider_checked") else "not asked" }}.
+    </p>
+  {% endif %}
+
+  {% if retryable %}
+    <form method="post" action="{{ url_for('navidrome.execution_retry', execution_id=execution_id) }}" class="nd-actions">
+      <button type="submit" class="btn">Propose the {{ retryable|length }} unfinished target(s) again</button>
+      <span class="nd-note">
+        A new plan, checked from the start: it is not a promise that they are still missing,
+        and nothing is downloaded until a preview is confirmed.
+      </span>
+    </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="nd-h2">Targets</h2>
+  <div class="nd-scroll">
+    <table class="nd-table">
+      <thead><tr><th>State</th><th>Target</th><th>Why</th></tr></thead>
+      <tbody>
+        {% for target in record.get("targets") or [] %}
+          <tr>
+            <td>{{ badge(target.get("state"), target.get("state")) }}</td>
+            <td>
+              <span class="nd-title">{{ target.get("title") or target.get("id") }}</span>
+              <div class="nd-id">{{ target.get("kind") }} {{ target.get("id") }}</div>
+            </td>
+            <td class="nd-sub">
+              {{ target.get("detail") or "" }}
+              {% if target.get("tracks") %}
+                <details class="nd-details">
+                  <summary>{{ target.tracks|length }} recording(s)</summary>
+                  <ul class="nd-list">
+                    {% for track in target.get("tracks") %}
+                      <li>
+                        {{ badge(track.get("state"), track.get("state")) }}
+                        {{ track.get("title") or track.get("id") }}
+                        <span class="nd-id">{{ track.get("id") }}</span>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </details>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% for line in record.get("notes") or [] %}<p class="nd-note">{{ line }}</p>{% endfor %}
+  <p class="nd-actions">
+    <a class="btn btn-small" href="{{ url_for('navidrome.execution_json', execution_id=execution_id) }}">JSON</a>
+    <a class="btn btn-small" href="{{ url_for('navidrome.executions_list') }}">All executions</a>
+  </p>
+</section>
+{% endblock %}

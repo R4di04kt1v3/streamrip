@@ -1,0 +1,123 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Navidrome settings{% endblock %}
+
+{% block page %}
+{# The technical view of the tab, one link from here, where the reader looking
+   for it would go. #}
+<p class="nd-sub"><a href="{{ url_for('navidrome.status_page') }}">Status: what the library held, and what the last run found</a></p>
+
+{{ head("Navidrome settings", "Read from navidrome.toml, which streamrip never writes. The password is not here: it comes from the environment variable the file names.") }}
+
+{% if not configured %}
+  <p class="card nd-error"><strong>Not configured.</strong> {{ problem }}</p>
+{% else %}
+  <section class="card">
+    <h2 class="nd-h2">Server</h2>
+    <div class="nd-facts">
+      <div><b>{{ facts.url }}</b><span class="nd-note">address</span></div>
+      <div><b>{{ facts.username or "not set" }}</b><span class="nd-note">user name</span></div>
+      <div><b>{{ facts.timeout }}s</b><span class="nd-note">timeout</span></div>
+      <div><b>{{ facts.api_version }}</b><span class="nd-note">API</span></div>
+      <div><b>{{ facts.client }}</b><span class="nd-note">client name</span></div>
+      <div>
+        <b>{{ "found" if facts.password_in_env else "not set" }}</b>
+        <span class="nd-note">password in the environment</span>
+      </div>
+    </div>
+    <p class="nd-sub">Settings file <code>{{ facts.path }}</code></p>
+    <p class="nd-note">
+      The password is read from the environment variable the file names in
+      <code>password_env</code>, never from the file, and never shown here.
+    </p>
+    <form method="post" action="{{ url_for('navidrome.check') }}" class="nd-actions">
+      <button type="submit" class="btn btn-small">Check the connection</button>
+    </form>
+  </section>
+
+  <div class="nd-grid">
+    <section class="card">
+      <h2 class="nd-h2">Cache</h2>
+      <p class="nd-sub">
+        {{ "on" if facts.cache.enabled else "off" }} ·
+        artist {{ facts.cache.artist_ttl_hours }}h,
+        album {{ facts.cache.album_ttl_hours }}h,
+        track {{ facts.cache.track_ttl_hours }}h
+      </p>
+      {% if cache.enabled and cache.exists %}
+        <div class="nd-facts">
+          {% for kind, count in cache.counts.items() %}
+            <div><b>{{ count }}</b><span class="nd-note">{{ kind }}</span></div>
+          {% endfor %}
+          <div><b>{{ cache.size or 0 }}</b><span class="nd-note">bytes</span></div>
+        </div>
+        <p class="nd-sub"><code>{{ cache.path }}</code></p>
+      {% elif cache.enabled %}
+        <p class="nd-note">No cache file yet.</p>
+      {% endif %}
+
+      {% if cleared %}
+        <p class="nd-ok">Cleared {{ cleared }} record(s). Download databases and logins were not touched.</p>
+      {% endif %}
+      {% if cache.enabled %}
+        <form method="post" action="{{ url_for('navidrome.cache_clear') }}" class="nd-form">
+          <label>
+            <span class="label">Only this provider (optional)</span>
+            <select name="source">
+              <option value="">every provider</option>
+              <option value="qobuz">qobuz</option>
+              <option value="tidal">tidal</option>
+              <option value="spotify">spotify</option>
+            </select>
+          </label>
+          <label class="nd-check"><input type="checkbox" name="confirm" value="1"> Yes, delete the cached provider metadata</label>
+          <p class="nd-actions"><button type="submit" class="btn btn-small">Clear the cache</button></p>
+          <p class="nd-note">
+            Only the metadata cache under this configuration. Streamrip's download history,
+            its failed-download list, its logins and the Navidrome library are not touched.
+          </p>
+        </form>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <h2 class="nd-h2">Scan defaults</h2>
+      <p class="nd-sub">
+        Library verification: {{ "on" if facts.scan.verify_library else "off" }} ·
+        {{ facts.scan.artist_concurrency }} artist(s) at a time
+      </p>
+      <p class="nd-sub">
+        Release types:
+        {% for name, label in [("include_albums", "albums"), ("include_singles", "singles"), ("include_eps", "EPs"), ("include_live", "live"), ("include_remixes", "remixes"), ("include_compilations", "compilations")] %}
+          {{ label }} {{ "yes" if facts.scan[name] else "no" }}{% if not loop.last %} · {% endif %}
+        {% endfor %}
+      </p>
+      <p class="nd-sub">
+        Reports: {{ "on" if facts.reports.enabled else "off" }},
+        kept {{ facts.reports.retention_days }} day(s)
+      </p>
+      <p class="nd-sub">Report and plan directory <code>{{ directory }}</code></p>
+      <p class="nd-note">These are read from the file. Change them there; this page does not write it.</p>
+    </section>
+
+    <section class="card">
+      <h2 class="nd-h2">Downloads</h2>
+      <p class="nd-sub">Destination <code>{{ facts.download.folder }}</code></p>
+      {% if facts.download.allowed_roots %}
+        <p class="nd-sub">Only these folders are allowed:</p>
+        <ul class="nd-list">{% for root in facts.download.allowed_roots %}<li class="nd-id">{{ root }}</li>{% endfor %}</ul>
+      {% else %}
+        <p class="nd-note">No allowed list: any folder that is not protected is accepted.</p>
+      {% endif %}
+      {% if facts.download.protected_roots %}
+        <p class="nd-sub">Never written to:</p>
+        <ul class="nd-list">{% for root in facts.download.protected_roots %}<li class="nd-id">{{ root }}</li>{% endfor %}</ul>
+      {% endif %}
+      <p class="nd-note">
+        Configuration directories and this checkout are refused whatever the file says, and a
+        symlink is resolved before the check.
+      </p>
+    </section>
+  </div>
+{% endif %}
+{% endblock %}

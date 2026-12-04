@@ -1,0 +1,205 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, id, note with context %}
+{% block title %}Status{% endblock %}
+
+{# The technical view of the tab: kept for the days something looks wrong, and
+   reached from Settings and from a report. Discover is the front door; nothing
+   here is fetched until it is asked for. #}
+{% block page %}
+{{ head("Navidrome status", "The library on this server, the service it is compared with, and what came of the last run. Reading this page asks nobody anything.") }}
+
+{% if not configured %}
+  <p class="card nd-error">
+    <strong>Navidrome is not configured.</strong>
+    {{ problem }}
+    The settings live in <code>{{ facts.path or directory }}</code>; <code>docs/navidrome.md</code>
+    has the example. Reports, plans and executions are files, so they still read.
+  </p>
+{% elif not facts.configured %}
+  <p class="card nd-warn">
+    <strong>Partly configured.</strong> The server address or the user name is missing from
+    <code>{{ facts.path }}</code>. A scan or a download would need them.
+  </p>
+{% endif %}
+
+<div class="nd-grid">
+  <section class="card">
+    <h2 class="nd-h2">Connection</h2>
+    {% if connection.state == "ok" %}
+      <p class="nd-tight">
+        {{ connection.server_type or "Navidrome" }} {{ connection.server_version or "" }}
+        {{ badge(human(connection.checked_at), "ok") }}
+      </p>
+      <p class="nd-sub">
+        API {{ connection.api_version or "?" }} ·
+        {{ connection.artists }} artist(s) · read when it was checked, not now
+      </p>
+    {% elif connection.state == "failed" %}
+      <p class="nd-error">{{ connection.detail }}</p>
+    {% else %}
+      <p class="nd-note">Not checked since this server started.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('navidrome.check') }}" class="nd-actions">
+      <button type="submit" class="btn btn-small">Check the connection</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2 class="nd-h2">What the library held</h2>
+    {% if latest and latest.library %}
+      <div class="nd-facts">
+        <div><b>{{ latest.library.get("artists", 0) }}</b><span class="nd-note">artists</span></div>
+        <div><b>{{ latest.library.get("releases", 0) }}</b><span class="nd-note">releases</span></div>
+        <div><b>{{ latest.library.get("tracks", 0) }}</b><span class="nd-note">tracks</span></div>
+      </div>
+      <p class="nd-sub">
+        Read by the scan of {{ human(latest_at) }} ·
+        coverage {{ latest.library.get("library_coverage") or "not established" }}
+        {%- if latest.library.get("orphan_releases") %}
+        · {{ latest.library.get("orphan_releases") }} release(s) filed under no artist
+        {%- endif %}
+      </p>
+    {% elif latest %}
+      <p class="nd-note">
+        This report does not record what the library held: it was written before that
+        was kept. The next comparison records it.
+      </p>
+    {% else %}
+      <p class="nd-note">No scan yet, so nothing has been counted.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="nd-h2">Last comparison</h2>
+    {% if latest %}
+      <p class="nd-tight">
+        {{ badge(latest.status, latest.status) }}
+        {{ badge(latest.source, "free") }}
+        <span class="nd-note">{{ human(latest_at) }}</span>
+      </p>
+      <div class="nd-facts">
+        <div><b>{{ latest.counts.get("releases", 0) }}</b><span class="nd-note">releases</span></div>
+        <div><b>{{ latest.counts.get("states", {}).get("missing_album", 0) }}</b><span class="nd-note">missing</span></div>
+        <div><b>{{ latest.counts.get("states", {}).get("uncertain_match", 0) }}</b><span class="nd-note">to review</span></div>
+        <div><b>{{ latest.counts.get("missing_recordings", 0) }}</b><span class="nd-note">missing tracks</span></div>
+        <div><b>{{ latest.counts.get("failures", 0) }}</b><span class="nd-note">failures</span></div>
+      </div>
+      {% if not latest.counts.get("releases", 0) and recent and recent[0].empty_because %}
+        <p class="nd-warn">{{ recent[0].empty_because }}.</p>
+      {% endif %}
+      <p class="nd-actions">
+        <a class="btn btn-small" href="{{ url_for('navidrome.report_page', scan_id=latest.scan_id) }}">Open it</a>
+        <a class="btn btn-small" href="{{ url_for('navidrome.discover') }}">Compare an artist</a>
+      </p>
+    {% else %}
+      <p class="nd-note">Nothing compared yet.</p>
+    {% endif %}
+  </section>
+</div>
+
+{% if running %}
+  <section class="card nd-warn">
+    <h2 class="nd-h2">Running now</h2>
+    <p class="nd-tight">{{ running.title }} {{ badge("in progress", "warn") }}</p>
+    <p><a class="btn btn-small" href="{{ url_for('navidrome.job_page', job_id=running.id) }}">Follow it</a></p>
+  </section>
+{% endif %}
+
+<div class="nd-grid">
+  <section class="card">
+    <h2 class="nd-h2">Recent comparisons</h2>
+    {% if recent %}
+      <ul class="nd-list">
+        {% for item in recent %}
+          <li>
+            <a href="{{ url_for('navidrome.report_page', scan_id=item.scan_id) }}">{{ item.artists | join(", ") or item.scan_id }}</a>
+            {{ badge(item.status, item.status) }}
+            <span class="nd-note">
+              {{ item.when }} · {{ item.source }} · {{ item.releases }} release(s)
+              {%- if item.missing %} · {{ item.missing }} missing{% endif %}
+              {%- if item.missing_recordings %} · {{ item.missing_recordings }} track(s) missing{% endif %}
+              {%- if item.failures %} · {{ item.failures }} failure(s){% endif %}
+            </span>
+            {% if item.empty_because %}<span class="nd-sub">{{ item.empty_because }}.</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      <p><a class="btn btn-small" href="{{ url_for('navidrome.reports_list') }}">All reports</a></p>
+    {% else %}
+      <p class="nd-note">None yet: comparing an artist writes one.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="nd-h2">Recent selections</h2>
+    {% if plans %}
+      <ul class="nd-list">
+        {% for item in plans %}
+          <li>
+            <a href="{{ url_for('navidrome.plan_page', selection_id=item.selection_id) }}">{{ item.artists | join(", ") or "Selection" }}</a>
+            <span class="nd-note">
+              {{ item.when }} · {{ item.releases }} release(s), {{ item.tracks }} track(s)
+            </span>
+            {% if item.titles %}
+              <span class="nd-sub">{{ item.titles[:3] | join(" · ") }}{% if item.titles | length > 3 %} …{% endif %}</span>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      <p><a class="btn btn-small" href="{{ url_for('navidrome.plans_list') }}">All selections</a></p>
+    {% else %}
+      <p class="nd-note">None yet: a download starts from one.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="nd-h2">Recent downloads</h2>
+    {% if executions %}
+      <ul class="nd-list">
+        {% for item in executions %}
+          <li>
+            <a href="{{ url_for('navidrome.execution_page', execution_id=item.execution_id) }}">{{ item.titles[:2] | join(" · ") or item.execution_id }}</a>
+            {% if item.limited %}
+              {{ badge("limited run", "warn") }}
+            {% elif item.failed %}
+              {{ badge("failed", "error") }}
+            {% else %}
+              {{ badge(item.status, item.status) }}
+            {% endif %}
+            <span class="nd-note">
+              {{ item.when }} · {{ item.downloaded }} of {{ item.targets }} fetched
+              {%- if item.deferred %} · {{ item.deferred }} left for a later run{% endif %}
+              {%- if item.failed %} · {{ item.failed }} failed{% endif %}
+            </span>
+          </li>
+        {% endfor %}
+      </ul>
+      <p><a class="btn btn-small" href="{{ url_for('navidrome.executions_list') }}">All downloads</a></p>
+    {% else %}
+      <p class="nd-note">Nothing has been downloaded from a selection yet.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="nd-h2">Cache</h2>
+  {% if cache.enabled and cache.exists %}
+    <div class="nd-facts">
+      {% for kind, count in cache.counts.items() %}
+        <div><b>{{ count }}</b><span class="nd-note">{{ kind }}</span></div>
+      {% endfor %}
+      <div><b>{{ size(cache.size) }}</b><span class="nd-note">on disk</span></div>
+    </div>
+    <p class="nd-sub">Provider metadata only: deleting it costs requests, never content.</p>
+  {% elif cache.enabled %}
+    <p class="nd-note">No cache yet: the first comparison makes one beside the configuration.</p>
+  {% else %}
+    <p class="nd-note">The cache is off (<code>[cache] enabled = false</code>).</p>
+  {% endif %}
+  <p class="nd-actions">
+    <a class="btn btn-small" href="{{ url_for('navidrome.settings_page') }}">Settings</a>
+    <a class="btn btn-small" href="{{ url_for('navidrome.scan_form') }}">Advanced scans</a>
+  </p>
+  <p class="nd-sub">Downloads go to <code>{{ folder }}</code></p>
+</section>
+{% endblock %}

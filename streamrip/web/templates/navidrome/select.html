@@ -1,0 +1,110 @@
+{% extends "navidrome/layout.html" %}
+{% from "navidrome/macros.html" import badge, head, note with context %}
+{% block title %}Choose from {{ scan_id }}{% endblock %}
+
+{% block page %}
+{{ head("Choose from " ~ scan_id, "A choice becomes a plan. Nothing is downloaded here, and nothing is looked up again by name.") }}
+
+<section class="card">
+  <p class="nd-sub">
+    {{ offers.offers|length }} release(s) in view ·
+    {{ offers.selectable_releases|length }} established as missing ·
+    {{ summary.counts.get("missing_recordings", 0) }} missing recording(s)
+  </p>
+  <form method="get" action="{{ url_for('navidrome.select_form', scan_id=scan_id) }}" class="nd-row">
+    <label>
+      <span class="label">Artist</span>
+      <input type="text" name="artist" value="{{ filters.artist or '' }}" placeholder="any">
+    </label>
+    <label>
+      <span class="label">Release state</span>
+      <select name="state">
+        <option value="">any</option>
+        {% for state in states %}<option value="{{ state }}"{% if filters.album_state == state %} selected{% endif %}>{{ state }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>
+      <span class="label">Release type</span>
+      <input type="text" name="type" value="{{ filters.release_type or '' }}" placeholder="album, ep, live…">
+    </label>
+    <p class="nd-actions"><button type="submit" class="btn btn-small">Filter</button></p>
+  </form>
+  {{ note("Filtering narrows what can be chosen: only the releases in view are selectable, and only those in it are offered as individual tracks.") }}
+</section>
+
+{% if offers.offers %}
+  <form method="post" action="{{ url_for('navidrome.select_create', scan_id=scan_id) }}">
+    {% for key, value in called.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <section class="card">
+      <div class="nd-scroll">
+        <table class="nd-table">
+          <thead><tr><th></th><th>State</th><th>Release</th><th>Artist</th><th>What may be chosen</th></tr></thead>
+          <tbody>
+            {% for offer in offers.offers %}
+              <tr>
+                <td>
+                  {% if offer.eligible %}
+                    <input type="checkbox" name="release" value="{{ offer.album_id }}" aria-label="Choose {{ offer.title }}">
+                  {% endif %}
+                </td>
+                <td>{{ badge(offer.state, offer.state) }}</td>
+                <td>
+                  <span class="nd-title">{{ offer.title or offer.album_id }}</span>
+                  <div class="nd-id">{{ offer.album_id }}</div>
+                  <div class="nd-note">{{ offer.release_types|join(", ") if offer.release_types else "type unknown" }}</div>
+                </td>
+                <td class="nd-sub">{{ offer.artist or "" }}</td>
+                <td class="nd-sub">
+                  {% if offer.eligible %}
+                    the whole release
+                  {% else %}
+                    {{ offer.reason }}
+                  {% endif %}
+                  {% if offer.tracks %}
+                    <details class="nd-details">
+                      <summary>{{ offer.tracks|length }} missing recording(s)</summary>
+                      <ul class="nd-list">
+                        {% for track in offer.tracks %}
+                          <li>
+                            <label class="nd-check">
+                              <input type="checkbox" name="track" value="{{ track.track_id }}">
+                              {{ track.title or track.track_id }}
+                            </label>
+                            <span class="nd-id">{{ track.track_id }}</span>
+                          </li>
+                        {% endfor %}
+                      </ul>
+                    </details>
+                  {% endif %}
+                  {% if offer.uncertain_tracks %}
+                    <details class="nd-details">
+                      <summary>{{ offer.uncertain_tracks|length }} recording(s) not offered</summary>
+                      <ul class="nd-list">
+                        {% for track in offer.uncertain_tracks %}
+                          <li class="nd-note">{{ track.title or track.track_id }} {{ badge(track.state, track.state) }} — not established either way</li>
+                        {% endfor %}
+                      </ul>
+                    </details>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="nd-actions">
+        <button type="submit" class="btn btn-primary">Keep the ticks as a plan</button>
+        <button type="submit" name="select_all" value="1" class="btn">Everything established as missing in view</button>
+        <span class="nd-note">Uncertain, unavailable and never-inspected releases stay out of both.</span>
+      </p>
+    </section>
+  </form>
+{% else %}
+  <p class="card nd-note">Nothing in this report under this filter.</p>
+{% endif %}
+
+<p class="nd-actions">
+  <a class="btn btn-small" href="{{ url_for('navidrome.report_page', scan_id=scan_id) }}">Back to the report</a>
+</p>
+{% endblock %}
