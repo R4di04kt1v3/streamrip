@@ -12,7 +12,7 @@ what a scan does, what may be downloaded — is in [navidrome.md](navidrome.md).
 | Distribution name in the metadata | **`streamrip`** (upstream's, unchanged) |
 | Python module | **`streamrip`** (upstream's, unchanged) |
 | Executable | `streamrip` in the wheel; **`streamrip-navidrome`** once installed with `pipx --suffix=-navidrome` |
-| Version | upstream's release + this fork's revision: `2.8.4+navidrome.3` |
+| Version | upstream's release + this fork's revision: `2.8.4+navidrome.4` |
 | Application directory | `~/.config/streamrip-navidrome/` (never `~/.config/streamrip/`) |
 | Licence | AGPL-3.0-only AND GPL-3.0-only, upstream's notices kept |
 
@@ -25,7 +25,7 @@ written).
 
 ## Versioning
 
-`2.8.4+navidrome.3` is PEP 440: the public version `2.8.4` is the upstream
+`2.8.4+navidrome.4` is PEP 440: the public version `2.8.4` is the upstream
 release this fork is built on, and the local part `+navidrome.3` is this fork's
 revision of it.
 
@@ -34,7 +34,7 @@ revision of it.
 | Upstream version | `UPSTREAM_VERSION` in `streamrip/__init__.py` |
 | Fork revision | `FORK_REVISION` (and `FORK`) in the same file |
 | Upstream commit | the `dev` merge this branch was cut from (`git log --oneline dev -1`) |
-| Release tag | the same string as the version: `v2.8.4+navidrome.3` |
+| Release tag | the same string as the version: `v2.8.4+navidrome.4` |
 | What is installed | `streamrip-navidrome --version` |
 
 The two places a version lives — `pyproject.toml` and `__version__` — must agree;
@@ -74,11 +74,11 @@ The script is the whole procedure; it uses nothing that is not in the checkout:
 
 No `sudo`, no global Python, no global npm package, no new packaging framework.
 
-Artifacts (2.8.4+navidrome.3, on the machine this was first built on):
+Artifacts (2.8.4+navidrome.4, on the machine this was first built on):
 
 ```
-streamrip-2.8.4+navidrome.3-py3-none-any.whl   611 kB   159 files
-streamrip-2.8.4+navidrome.3.tar.gz             556 kB
+streamrip-2.8.4+navidrome.4-py3-none-any.whl   611 kB   159 files
+streamrip-2.8.4+navidrome.4.tar.gz             556 kB
 SHA256SUMS
 ```
 
@@ -99,11 +99,11 @@ from source needs the git checkout, which is what CI builds from.
 
 ```console
 $ pipx install --python 3.15 --suffix=-navidrome \
-      ./streamrip-2.8.4+navidrome.3-py3-none-any.whl
-  installed package streamrip 2.8.4+navidrome.3 (streamrip-navidrome)
+      ./streamrip-2.8.4+navidrome.4-py3-none-any.whl
+  installed package streamrip 2.8.4+navidrome.4 (streamrip-navidrome)
     - streamrip-navidrome
 $ streamrip-navidrome --version
-streamrip-navidrome, version 2.8.4+navidrome.3
+streamrip-navidrome, version 2.8.4+navidrome.4
 ```
 
 `--python 3.15` is not optional in practice: the wheel requires `>=3.15,<3.16`,
@@ -118,7 +118,7 @@ name:
 ```console
 $ uv venv --python 3.15 ~/.local/share/streamrip-navidrome
 $ uv pip install --python ~/.local/share/streamrip-navidrome/bin/python \
-      ./streamrip-2.8.4+navidrome.3-py3-none-any.whl
+      ./streamrip-2.8.4+navidrome.4-py3-none-any.whl
 $ ~/.local/share/streamrip-navidrome/bin/streamrip --version
 ```
 
@@ -213,7 +213,7 @@ different version of the same distribution is already installed under a suffix.)
 Rolling back is installing the older wheel:
 
 ```console
-$ pipx install --suffix=-navidrome --force ./streamrip-2.8.4+navidrome.3-py3-none-any.whl
+$ pipx install --suffix=-navidrome --force ./streamrip-2.8.4+navidrome.4-py3-none-any.whl
 ```
 
 Two things a rollback cannot undo by itself: a report or selection written by a
@@ -457,7 +457,7 @@ Rolling back is the same procedure with the previous versioned wheel:
 ```console
 $ sudo systemctl stop streamrip-navidrome.service
 $ pipx install --python 3.15 --suffix=-navidrome --force \
-    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.2/streamrip-2.8.4+navidrome.2-py3-none-any.whl"
+    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.3/streamrip-2.8.4+navidrome.3-py3-none-any.whl"
 $ streamrip-navidrome --version
 $ sudo systemctl start streamrip-navidrome.service
 ```
