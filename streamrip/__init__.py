@@ -8,7 +8,7 @@ __all__ = ["Config", "converter", "db", "exceptions", "media", "metadata"]
 # the two installations apart.
 UPSTREAM_VERSION = "2.8.4"
 FORK = "navidrome"
-FORK_REVISION = 5
+FORK_REVISION = 6
 __version__ = f"{UPSTREAM_VERSION}+{FORK}.{FORK_REVISION}"
 # What streamrip says it is, where it does not pass for a browser.
 USER_AGENT = f"streamrip/{__version__} (https://opencommit.eu/Stensel8/streamrip)"

@@ -731,7 +731,7 @@ wheels = [
 
 [[package]]
 name = "streamrip"
-version = "2.8.4+navidrome.5"
+version = "2.8.4+navidrome.6"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
