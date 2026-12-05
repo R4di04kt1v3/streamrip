@@ -478,7 +478,10 @@ def association(
 
     A contradiction is reported only when the release *states* something that
     excludes the artist. Anything unstated — no identifiers, or credits missing
-    on a side — is `insufficient`, and never a contradiction.
+    on a side — is `insufficient`, and never a contradiction. The same holds for
+    the caller's side: an identifier conflict is claimed only when an identifier
+    was supplied to conflict *with*, so a caller that knows the artist's name and
+    not their identifier cannot turn a name match into a contradiction.
     """
     known = {normalize.name_key(name) for name in names if name}
     if artist_id and artist_id in album.artist_ids:
@@ -493,7 +496,7 @@ def association(
             ),
         )
     if _credited_by(album, known):
-        if album.artist_ids:
+        if artist_id and album.artist_ids and artist_id not in album.artist_ids:
             # This artist's name on the release, another artist's identifier on
             # it: two artists of one name, and the identifier is what decides.
             return Association(
@@ -513,8 +516,13 @@ def association(
                 Evidence(
                     "artist",
                     "supporting",
-                    "the release credits this artist by name (no identifier was "
-                    "stated)",
+                    "the release credits this artist by name (no identifier was stated)"
+                    if not album.artist_ids
+                    # The caller brought no identifier to weigh the release's
+                    # against, so the name is the whole of the evidence: a
+                    # contradiction needs something to contradict.
+                    else "the release credits this artist by name (the caller "
+                    "supplied no identifier to weigh its own against)",
                 ),
             ),
         )
@@ -523,9 +531,11 @@ def association(
     if participation.state in {PARTICIPATING_ASSOCIATION, CONFLICTING_ASSOCIATION}:
         return participation
 
-    if album.artist_ids:
+    if artist_id and album.artist_ids and artist_id not in album.artist_ids:
         # Whose release it is was stated, and it is somebody else's; whether the
-        # artist takes part was weighed and did not say so either.
+        # artist takes part was weighed and did not say so either. Without an
+        # identifier to look for, the release's own states nothing about this
+        # artist, and an unstated fact is not a contradiction.
         return Association(
             CONFLICTING_ASSOCIATION,
             (

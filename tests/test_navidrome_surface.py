@@ -21,7 +21,7 @@ lazy from pathlib import Path
 import pytest
 
 from streamrip.config import Config, set_user_defaults
-from streamrip.navidrome import api
+from streamrip.navidrome import api, discover
 from streamrip.navidrome import download as dl
 from streamrip.navidrome import report as reports
 from streamrip.navidrome import selection as selections
@@ -500,7 +500,7 @@ def test_a_release_never_checked_is_offered_as_the_comparison_found_it(client, h
     found = client.get("/navidrome/api/artist?source=qobuz&id=1234567").get_json()
     release = next(item for item in found["releases"] if item["id"] == "al-1")
 
-    assert release["check"] == {}
+    assert release["check"] == discover.NO_CHECK
     assert release["ready"] is True
 
 

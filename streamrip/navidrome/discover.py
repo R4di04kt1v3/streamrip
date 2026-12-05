@@ -665,6 +665,28 @@ def _track_state(track: dict) -> str:
     return str(track.get("state") or "")
 
 
+#: What a target's check says when there is none: nothing, said in full. Every
+#: field the interface reads is present, `conflicts` included, so a page never
+#: has to guess whether an absent key means "never checked" or a shape it does
+#: not know — and a list that is empty is a list, not an undefined value one
+#: `.length` away from a card that will not open.
+NO_CHECK = {
+    "state": "",
+    "label": "",
+    "detail": "",
+    "checked_at": None,
+    "selection_id": None,
+    "cause": "",
+    "transient": False,
+    "conflicts": [],
+}
+
+
+def _no_check() -> dict:
+    """A fresh copy of `NO_CHECK`: the list it holds is never shared."""
+    return {**NO_CHECK, "conflicts": []}
+
+
 def _check_facts(
     checks: dict | None,
     source: str,
@@ -684,14 +706,14 @@ def _check_facts(
     carried as a note, never as a verdict: a timeout is not an identity.
     """
     if not checks or not identifier:
-        return {}
+        return _no_check()
     found = checks.get((source, kind, identifier))
     if not isinstance(found, dict):
-        return {}
+        return _no_check()
     state = str(found.get("state") or "")
     when = found.get("checked_at")
     if compared_at and when and str(when) <= str(compared_at):
-        return {}
+        return _no_check()
     transient = found.get("transient") is True
     conflicts = [
         dict(item) for item in found.get("conflicts") or () if isinstance(item, dict)

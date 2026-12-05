@@ -1273,7 +1273,7 @@ def test_a_refused_recording_is_not_offered_on_its_own():
     assert track["needs_review"] is True
     assert track["check"]["conflicts"][0]["remote_id"] == "t-2"
     # The recordings the library does hold are unaffected by it.
-    assert release["tracks"][0]["check"] == {}
+    assert release["tracks"][0]["check"] == discover.NO_CHECK
     assert release["tracks"][0]["needs_review"] is False
 
 
@@ -1322,7 +1322,7 @@ def test_a_release_never_checked_carries_no_check():
 
     release = discover.discography(document)["releases"][0]
 
-    assert release["check"] == {}
+    assert release["check"] == discover.NO_CHECK
     assert release["needs_review"] is False
     assert release["ready"] is True
 
@@ -1355,7 +1355,7 @@ def test_a_check_made_before_the_comparison_is_not_the_newer_word():
         },
     )["releases"][0]
 
-    assert release["check"] == {}
+    assert release["check"] == discover.NO_CHECK
     assert release["ready"] is True
 
 
@@ -1382,7 +1382,7 @@ def test_a_verdict_does_not_travel_to_another_provider():
         document, checks={("tidal", "release", "al-1"): a_check("uncertain")}
     )["releases"][0]
 
-    assert release["check"] == {}
+    assert release["check"] == discover.NO_CHECK
     assert release["ready"] is True
 
 
@@ -1397,8 +1397,8 @@ def test_a_verdict_does_not_travel_to_another_release_or_recording():
         },
     )["releases"][0]
 
-    assert release["check"] == {}
-    assert release["tracks"][0]["check"] == {}
+    assert release["check"] == discover.NO_CHECK
+    assert release["tracks"][0]["check"] == discover.NO_CHECK
     assert release["ready"] is True
 
 
@@ -1432,3 +1432,147 @@ def test_a_refusal_is_named_after_the_evidence_that_was_short():
 
     assert release["check"]["cause"] == "credits_missing"
     assert release["check"]["detail"].startswith("the release's recordings came")
+
+
+# -- what a card can read without guessing ---------------------------------
+
+
+def test_every_target_carries_a_conflicts_list_even_when_nothing_was_checked():
+    """A card reads `.conflicts.length` on every release and every recording.
+
+    It did, and a target whose check was `{}` threw inside the template: the
+    Tracks button turned to "Hide" over an empty card. "Never checked" is an
+    answer, and an empty list of conflicts is a list.
+    """
+    document = a_report(
+        albums=[
+            an_album(
+                "al-1",
+                "Partly Here",
+                state="additional_tracks",
+                tracks=[
+                    a_track("t-1", "One", state="confirmed"),
+                    a_track("t-2", "Two"),
+                ],
+            ),
+            an_album(
+                "al-2",
+                "Owned",
+                state="complete",
+                tracks=[a_track("t-3", "Three", state="confirmed")],
+            ),
+        ]
+    )
+
+    view = discover.discography(document)
+
+    by_id = {release["id"]: release for release in view["releases"]}
+    assert set(by_id) == {"al-1", "al-2"}
+    for release in by_id.values():
+        assert release["check"] == discover.NO_CHECK
+        assert release["check"]["conflicts"] == []
+        assert release["tracks"]
+        for track in release["tracks"]:
+            assert track["check"] == discover.NO_CHECK
+            assert track["check"]["conflicts"] == []
+
+
+def test_a_check_older_than_the_comparison_is_an_answer_with_its_lists():
+    """Superseded is still shaped like an answer: nothing was learnt *since*."""
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+    stale = a_check(
+        "uncertain", detail="an older run", checked_at="2025-12-01T00:00:00Z"
+    )
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): stale}
+    )["releases"][0]
+
+    assert release["check"] == discover.NO_CHECK
+    assert release["ready"] is True
+
+
+def test_every_known_recording_is_listed_whatever_it_may_be_downloaded():
+    """Visibility is not eligibility: here, absent, unsettled, unavailable."""
+    document = a_report(
+        albums=[
+            an_album(
+                "al-1",
+                "Partly Here",
+                state="additional_tracks",
+                tracks=[
+                    a_track("t-1", "Present One", state="confirmed"),
+                    a_track("t-2", "Absent Two", state="missing"),
+                    a_track("t-3", "Unsettled Three", state="ambiguous"),
+                    a_track("t-4", "Gone Four", state="unavailable"),
+                ],
+            )
+        ]
+    )
+
+    release = discover.discography(document)["releases"][0]
+
+    assert [track["title"] for track in release["tracks"]] == [
+        "Present One",
+        "Absent Two",
+        "Unsettled Three",
+        "Gone Four",
+    ]
+    assert [track["eligible"] for track in release["tracks"]] == [
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_a_refused_recording_keeps_its_name_and_its_place_in_the_list():
+    """A refusal is shown beside the comparison, never instead of the row."""
+    document = a_report(
+        albums=[
+            an_album(
+                "al-1",
+                "Partly Here",
+                state="additional_tracks",
+                tracks=[a_track("t-1", "Absent One"), a_track("t-2", "Absent Two")],
+            )
+        ]
+    )
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "track", "t-1"): a_check("uncertain", conflicts=[a_conflict()])
+        },
+    )["releases"][0]
+
+    assert [track["title"] for track in release["tracks"]] == [
+        "Absent One",
+        "Absent Two",
+    ]
+    refused = release["tracks"][0]
+    assert refused["state"] == "missing"
+    assert refused["label"] == "missing"
+    assert refused["check"]["label"] == "Needs review"
+    assert refused["ready"] is False
+    # And the offerable one is still offerable.
+    assert release["tracks"][1]["ready"] is True
+
+
+def test_a_release_whose_recordings_were_never_read_lists_none_and_says_why():
+    """An empty list with `inspected: false` is what the card explains from."""
+    document = a_report(
+        albums=[
+            an_album(
+                "al-1", "Unread", state="missing_album", tracks=[], inspected=False
+            )
+        ]
+    )
+
+    release = discover.discography(document)["releases"][0]
+
+    assert release["tracks"] == []
+    assert release["inspected"] is False
+    assert release["track_count"] is None
+    # And it is not offered as a whole either: nobody knows what it holds.
+    assert release["ready"] is False

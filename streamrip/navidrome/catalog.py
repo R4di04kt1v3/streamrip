@@ -997,6 +997,11 @@ _TRACK_FIELDS = (
     "album_id",
     "title",
     "artists",
+    # The service's own identifiers for the recording's artists, where it states
+    # them. Kept with the rest: a check that reads this recording from the cache
+    # must weigh the same evidence the comparison weighed, and an identifier
+    # dropped on the way to disk is evidence a later check no longer has.
+    "artist_ids",
     "disc_number",
     "track_number",
     "duration_ms",
@@ -1073,8 +1078,9 @@ def _album_from_payload(source: str, payload: dict) -> RemoteAlbum:
 
 def _track_payload(track: RemoteTrack) -> dict:
     record = {name: getattr(track, name) for name in _TRACK_FIELDS}
-    if isinstance(record.get("artists"), tuple):
-        record["artists"] = list(record["artists"])
+    for name in ("artists", "artist_ids"):
+        if isinstance(record.get(name), tuple):
+            record[name] = list(record[name])
     return {"track": record}
 
 
@@ -1082,6 +1088,9 @@ def _track_from_payload(source: str, payload: dict) -> RemoteTrack:
     raw = dict(payload.get("track") or {})
     raw["source"] = raw.get("source") or source
     raw["artists"] = tuple(raw.get("artists") or ())
+    # Absent in a cache written before the field was stored: empty is the truth
+    # about that payload, and no identifier is invented for it.
+    raw["artist_ids"] = tuple(raw.get("artist_ids") or ())
     known = {name: raw[name] for name in _TRACK_FIELDS if name in raw}
     return RemoteTrack(**known)
 

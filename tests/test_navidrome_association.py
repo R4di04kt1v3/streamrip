@@ -805,7 +805,9 @@ def a_track_validation(
     return validation
 
 
-async def a_check(validation, album, *, index=None, reads=None, failing=False):
+async def a_check(
+    validation, album, *, monkeypatch, index=None, reads=None, failing=False
+):
     """Run the check, counting the reads of the parent release."""
 
     async def read_album(client, source, album_id):
@@ -818,6 +820,8 @@ async def a_check(validation, album, *, index=None, reads=None, failing=False):
     async def read_track(client, source, track_id):
         return album.tracks[0]
 
+    monkeypatch.setattr(dl, "read_album", read_album)
+    monkeypatch.setattr(dl, "read_track", read_track)
     return await dl.revalidate(
         validation,
         index=index if index is not None else a_library(),
@@ -995,3 +999,104 @@ def test_a_release_that_could_not_be_read_leaves_the_recording_as_it_was(
 
     assert prepared.checks[0].ready is True
     assert any("could not be read" in note for note in prepared.notes)
+
+
+# -- a caller that has the name and not the identifier ----------------------
+
+
+def test_a_release_credited_by_name_is_not_a_contradiction_without_an_identifier():
+    """A name to weigh and no identifier: nothing for the release to contradict.
+
+    The production case: the comparison knew the artist's identifier, so it
+    confirmed the release; the check knew only the name, and the release's own
+    identifier — the artist's own id — was then read as somebody else's.
+    """
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+
+    found = cmp.association(album, artist_id="", names=(ARTIST,))
+
+    assert found.state == cmp.CONFIRMED_ASSOCIATION
+    assert "supplied no identifier" in found.evidence[0].detail
+
+
+def test_the_same_release_is_confirmed_when_the_identifier_is_supplied():
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+
+    assert (
+        cmp.association(album, artist_id=ARTIST_ID, names=(ARTIST,)).state
+        == cmp.CONFIRMED_ASSOCIATION
+    )
+
+
+def test_identifiers_that_exclude_the_artist_still_conflict():
+    """Weighing them is the point of them: no credit is needed to decide."""
+    album = remote_album(albumartist=None, artist_ids=(OTHER_ID,), tracks=())
+
+    found = cmp.association(album, artist_id=ARTIST_ID, names=(ARTIST,))
+
+    assert found.state == cmp.CONFLICTING_ASSOCIATION
+    assert OTHER_ID in found.evidence[0].detail
+
+
+def test_identifiers_a_caller_cannot_weigh_are_not_a_contradiction():
+    """ "We have no id to compare with" is not "the release excludes us"."""
+    album = remote_album(albumartist=None, artist_ids=(OTHER_ID,), tracks=())
+
+    found = cmp.association(album, artist_id="", names=(ARTIST,))
+
+    assert found.state == cmp.INSUFFICIENT_ASSOCIATION
+
+
+def test_a_recording_target_carries_the_artist_the_report_recorded():
+    """The check weighs the artist in the same units the comparison did."""
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+
+    validation = a_track_validation(album)
+
+    assert validation.targets[0].artist_id == ARTIST_ID
+    assert validation.targets[0].artist == ARTIST
+
+
+def test_the_artists_own_release_leaves_its_recording_ready(monkeypatch):
+    """The production case: the comparison confirmed it, the check refused it.
+
+    A recording chosen on its own is revalidated by reading its release again.
+    That read found the artist's own identifier on the release, and the check
+    had none to compare it with, so it called the association contradicted.
+    """
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+    validation = a_track_validation(album)
+
+    prepared = asyncio.run(a_check(validation, album, monkeypatch=monkeypatch))
+
+    check = prepared.checks[0]
+    assert check.ready is True
+    assert check.cause == ""
+    assert prepared.ready
+
+
+def test_a_report_of_an_unresolved_artist_does_not_invent_a_conflict(monkeypatch):
+    """A report that never resolved the service's artist still weighs the name."""
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+    validation = a_track_validation(album, artist_id="", artist_name=ARTIST)
+
+    assert validation.targets[0].artist_id == ""
+    prepared = asyncio.run(a_check(validation, album, monkeypatch=monkeypatch))
+
+    assert prepared.checks[0].ready is True
+
+
+def test_a_recording_the_library_gained_under_a_good_association_is_present(
+    monkeypatch,
+):
+    """The association is not a substitute for reading the library again."""
+    album = remote_album(albumartist=ARTIST, artist_ids=(ARTIST_ID,))
+    validation = a_track_validation(album)
+    index = a_library(local_track("lt1", album.tracks[0].title))
+
+    prepared = asyncio.run(
+        a_check(validation, album, monkeypatch=monkeypatch, index=index)
+    )
+
+    assert prepared.checks[0].state == dl.ALREADY_PRESENT
+    assert prepared.ready == ()

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { NvPreview, NvSelection } from "./navidrome";
+  import type { NvPreview, NvSelection, NvTarget } from "./navidrome";
   import { cause as causeWords, plural, tone, when } from "./navidrome";
   import NavidromeConflicts from "./NavidromeConflicts.svelte";
   import Badge from "./ui/Badge.svelte";
@@ -52,6 +52,17 @@
   // button — only the reasons, and a way to close them.
   const what = $derived(counted(ready));
   const heading = $derived(what ? `Download ${what}` : "No tracks eligible for download");
+
+  // A target is named by what it is. A recording by its own title, with the
+  // release it is on beside it; a release by its title alone. Eight recordings
+  // of one release are eight different things, and naming them all after the
+  // album says nothing about which one was refused and why.
+  const named = (target: NvTarget) =>
+    target.kind === "track"
+      ? target.title || target.album_title || target.id
+      : target.album_title || target.title || target.id;
+  const parent = (target: NvTarget) => (target.kind === "track" ? target.album_title : "");
+  const kindOf = (target: NvTarget) => (target.kind === "release" ? "release" : "recording");
 </script>
 
 <div class="fixed inset-0 z-30 overflow-auto bg-page/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Confirm the download">
@@ -92,11 +103,12 @@
     </ul>
 
     {#if ready.length}
-      <ul class="mt-4 max-h-64 space-y-1 overflow-auto text-sm">
+      <ul class="mt-4 max-h-64 space-y-1 overflow-auto text-sm" data-confirm-ready>
         {#each ready as target (target.kind + target.id)}
           <li class="flex items-baseline gap-2">
-            <span class="truncate">{target.album_title || target.title || target.id}</span>
-            <span class="text-xs text-muted">{target.kind === "release" ? "release" : "recording"}</span>
+            <span class="truncate">{named(target)}</span>
+            {#if parent(target)}<span class="truncate text-xs text-muted">{parent(target)}</span>{/if}
+            <span class="text-xs text-muted">{kindOf(target)}</span>
           </li>
         {/each}
       </ul>
@@ -107,10 +119,11 @@
         <summary class="cursor-pointer text-xs text-accent hover:underline">
           {plural(refused.length, "target")} will not be downloaded, and why
         </summary>
-        <ul class="mt-2 space-y-1 text-xs">
+        <ul class="mt-2 space-y-1 text-xs" data-confirm-refused>
           {#each refused as target (target.kind + target.id)}
             <li>
-              <span class="font-medium">{target.album_title || target.title || target.id}</span>
+              <span class="font-medium">{named(target)}</span>
+              {#if parent(target)}<span class="text-muted">· {parent(target)}</span>{/if}
               <Badge tone={tone(target.state)} text={target.state} />
               <span class="text-muted">{target.detail}</span>
               {#if target.cause}
@@ -136,7 +149,10 @@
         </p>
         <ul class="mt-1 space-y-0.5">
           {#each skipped as target (target.kind + target.id)}
-            <li>{target.album_title || target.title || target.id}</li>
+            <li>
+              {named(target)}
+              {#if parent(target)}<span class="text-muted">· {parent(target)}</span>{/if}
+            </li>
           {/each}
         </ul>
       </div>

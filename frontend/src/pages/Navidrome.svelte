@@ -19,6 +19,7 @@
     type NvRelease,
     type NvSelection,
     type NvState,
+    type NvTrack,
   } from "../lib/navidrome";
   import Badge from "../lib/ui/Badge.svelte";
   import PageHead from "../lib/ui/PageHead.svelte";
@@ -274,8 +275,19 @@
 
   const busy = $derived(check.busy || run.busy || scan.busy);
 
-  function missingOf(release: NvRelease) {
-    return release.track_ids.length;
+  // What of a release may still be offered: the recordings the comparison
+  // established as absent, less any the newest check refused. A refusal is an
+  // observation about a moment — the library read again, the service asked
+  // again — so the same recordings stay here to be checked again, and only the
+  // ones nothing has refused are what a download button counts.
+  function offerable(release: NvRelease): NvTrack[] {
+    return release.tracks.filter((track) => track.ready);
+  }
+
+  // The recordings a check refused, which are still eligible: checking them
+  // again is the way back, since a refusal never becomes a verdict for good.
+  function recheckable(release: NvRelease): NvTrack[] {
+    return release.tracks.filter((track) => track.eligible && !track.ready);
   }
 
   function toneOf(state: string) {
@@ -552,7 +564,7 @@
 
       <ul class="space-y-2">
         {#each shown as release (release.id)}
-          <li class="card p-4">
+          <li class="card p-4" data-release={release.id}>
             <div class="flex flex-col items-start gap-3 sm:flex-row">
               {#if release.image}
                 <img src={release.image} alt="" loading="lazy" class="size-14 shrink-0 rounded-lg object-cover" />
@@ -610,85 +622,111 @@
                   >
                     Check again
                   </button>
-                {:else if release.state !== "missing_album" && release.download.history !== "all" && missingOf(release) && release.tracks.length}
+                {:else if release.state !== "missing_album" && release.download.history !== "all" && offerable(release).length}
                   <button
                     type="button"
                     class="btn btn-small btn-primary"
                     disabled={busy}
-                    onclick={() => void propose({ tracks: release.track_ids })}
+                    onclick={() => void propose({ tracks: offerable(release).map((track) => track.id) })}
                   >
-                    Download {plural(missingOf(release), "missing track")}
+                    Download {plural(offerable(release).length, "missing track")}
                   </button>
-                {/if}
-                {#if release.tracks.length}
+                {:else if release.state !== "missing_album" && release.download.history !== "all" && recheckable(release).length}
+                  <!-- Every missing recording here was refused by the last
+                       check. The refusal is shown in the list below; asking
+                       again is how a recording gets a newer answer. -->
                   <button
                     type="button"
                     class="btn btn-small"
-                    aria-expanded={open === release.id}
-                    onclick={() => (open = open === release.id ? null : release.id)}
+                    disabled={busy}
+                    title="The last check refused them; this checks them again"
+                    onclick={() => void propose({ tracks: recheckable(release).map((track) => track.id) })}
                   >
-                    {open === release.id ? "Hide" : "Tracks"}
+                    Recheck {plural(recheckable(release).length, "track")}
                   </button>
                 {/if}
+                <button
+                  type="button"
+                  class="btn btn-small"
+                  aria-expanded={open === release.id}
+                  onclick={() => (open = open === release.id ? null : release.id)}
+                >
+                  {open === release.id ? "Hide" : "Tracks"}
+                </button>
               </div>
             </div>
 
             {#if open === release.id}
-              <ul class="mt-3 divide-y divide-border border-t border-border text-sm">
-                {#each release.tracks as track (track.id)}
-                  <li class="flex items-center gap-3 py-1.5">
-                    <span class="w-10 shrink-0 text-xs text-muted tabular-nums">
-                      {#if track.disc && track.disc > 1}{track.disc}.{track.number ?? ""}{:else}{track.number ?? ""}{/if}
-                    </span>
-                    <span class="min-w-0 flex-1 truncate {track.state === 'confirmed' ? 'text-muted' : ''}">
-                      {track.title ?? track.id}
-                    </span>
-                    <span class="shrink-0 text-xs text-muted">{duration(track.duration_ms)}</span>
-                    <Badge tone={toneOf(track.state)} text={track.label} />
-                    {#if track.check.label}
-                      <Badge tone={toneOf(track.check.state)} text={track.check.label} />
-                    {/if}
-                    {#if track.download?.claim && track.download.state === "in_history"}
-                      <span class="shrink-0 text-xs text-muted" title="streamrip downloaded it, but Navidrome has not imported it">
-                        downloaded
+              {#if release.tracks.length}
+                <ul class="mt-3 divide-y divide-border border-t border-border text-sm" data-recordings>
+                  {#each release.tracks as track (track.id)}
+                    <li class="flex items-center gap-3 py-1.5">
+                      <span class="w-10 shrink-0 text-xs text-muted tabular-nums">
+                        {#if track.disc && track.disc > 1}{track.disc}.{track.number ?? ""}{:else}{track.number ?? ""}{/if}
                       </span>
-                    {:else if track.download?.claim && track.download.failed}
-                      <span class="shrink-0 text-xs text-error" title="streamrip recorded a failed download">failed before</span>
-                    {/if}
-                    {#if track.ready}
-                      <button
-                        type="button"
-                        class="btn btn-small"
-                        disabled={busy}
-                        onclick={() => void propose({ tracks: [track.id] })}
-                      >
-                        Download
-                      </button>
-                    {:else if track.check.label && track.eligible}
-                      <button
-                        type="button"
-                        class="btn btn-small"
-                        disabled={busy}
-                        title="The last check refused it; this checks it again"
-                        onclick={() => void propose({ tracks: [track.id] })}
-                      >
-                        Check again
-                      </button>
-                    {:else}
-                      <span class="w-16"></span>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-              {#if release.check.conflicts.length || release.tracks.some((item) => item.check.conflicts.length)}
+                      <span class="min-w-0 flex-1 truncate {track.state === 'confirmed' ? 'text-muted' : ''}">
+                        {track.title ?? track.id}
+                      </span>
+                      <span class="shrink-0 text-xs text-muted">{duration(track.duration_ms)}</span>
+                      <Badge tone={toneOf(track.state)} text={track.label} />
+                      {#if track.check.label}
+                        <Badge tone={toneOf(track.check.state)} text={track.check.label} />
+                      {/if}
+                      {#if track.download?.claim && track.download.state === "in_history"}
+                        <span class="shrink-0 text-xs text-muted" title="streamrip downloaded it, but Navidrome has not imported it">
+                          downloaded
+                        </span>
+                      {:else if track.download?.claim && track.download.failed}
+                        <span class="shrink-0 text-xs text-error" title="streamrip recorded a failed download">failed before</span>
+                      {/if}
+                      {#if track.ready}
+                        <button
+                          type="button"
+                          class="btn btn-small"
+                          disabled={busy}
+                          onclick={() => void propose({ tracks: [track.id] })}
+                        >
+                          Download
+                        </button>
+                      {:else if track.check.label && track.eligible}
+                        <button
+                          type="button"
+                          class="btn btn-small"
+                          disabled={busy}
+                          title="The last check refused it; this checks it again"
+                          onclick={() => void propose({ tracks: [track.id] })}
+                        >
+                          Check again
+                        </button>
+                      {:else}
+                        <span class="w-16"></span>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                <!-- Nothing to list is a fact about the report, and it is said:
+                     an expanded card with no rows and no reason reads as a
+                     broken page. -->
+                <p class="mt-3 border-t border-border pt-2 text-xs text-muted">
+                  {#if release.inspected}
+                    No recordings are known for this release: the service stated none, so there is nothing to
+                    list.
+                  {:else}
+                    This release was never read track by track, so its recordings are not known. Comparing the
+                    artist again reads them.
+                  {/if}
+                </p>
+              {/if}
+              {#if release.check.conflicts?.length || release.tracks.some((item) => item.check.conflicts?.length)}
                 <details class="mt-2">
                   <summary class="cursor-pointer text-xs text-accent hover:underline">
                     What stopped the last check
                   </summary>
-                  {#if release.check.conflicts.length}
+                  {#if release.check.conflicts?.length}
                     <NavidromeConflicts conflicts={release.check.conflicts} />
                   {/if}
-                  {#each release.tracks.filter((item) => item.check.conflicts.length) as track (track.id)}
+                  {#each release.tracks.filter((item) => item.check.conflicts?.length) as track (track.id)}
                     <p class="mt-2 text-xs font-medium text-text">{track.title ?? track.id}</p>
                     <NavidromeConflicts conflicts={track.check.conflicts} />
                   {/each}

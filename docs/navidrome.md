@@ -503,19 +503,27 @@ order:
    is theirs.
 2. **The release's album credit carries this artist's name while its identifier
    belongs to somebody else** → `conflicting`: two artists of one name, and the
-   identifier is what tells them apart.
+   identifier is what tells them apart. "Somebody else" needs an identifier to
+   compare *with*: a caller that knows the artist's name and not their provider
+   id — an old report, an unresolved artist — gets `confirmed` on the name, with
+   the evidence saying the identifiers were not weighed. An unstated fact is not
+   a contradiction, at either end of the comparison.
 3. **A recording names the artist** → `participating`. A recording's own
    identifiers settle it when the service states them (Tidal and Spotify send
    artist objects with ids; Qobuz credits its recordings in display strings and
    states none). When they do not, a recording that credits the artist's name —
-   or an alias — settles it. An album artist is not an exhaustive list of
+   or an alias — settles it. Those identifiers are kept in the cache with the
+   rest of the record, so a warm comparison weighs what a cold one did; a cache
+   written before they were kept reads as a recording that stated none, which is
+   the truth about that payload, and expires on its own TTL. An album artist is not an exhaustive list of
    everybody on the release, so a release belonging to another artist is not
    evidence that this one does not appear on it.
 4. **A recording carries this artist's name but its own identifier names
    somebody else** → `conflicting`: the same-name case one level down, and a
    case for review rather than for a verdict.
 5. **The release's identifiers name somebody else, and no recording names this
-   artist** → `conflicting`.
+   artist** → `conflicting` — again only when an identifier was supplied to
+   weigh them against; otherwise the name-only rules below decide.
 6. **No identifiers anywhere, the release naming this artist** → `confirmed`.
 7. **No identifiers anywhere, both the release and its recordings naming
    somebody else** → `conflicting`, on names alone, and said as such.
@@ -554,6 +562,14 @@ parent release, read once per release for the whole batch, so ten recordings of
 one release are one question about it. A parent release that cannot be read is
 not an answer: the recording is weighed on its own evidence, the run says the
 release could not be read, and nothing is refused for it.
+
+Both targets carry the artist the report recorded — the provider's identifier
+*and* the name — so a check weighs exactly what the comparison weighed. It did
+not always: a recording target carried only the name, so the release's own
+identifier (the artist's) came back as "another artist's identifier" and a
+release the comparison had confirmed was refused as contradicted. A check that
+knows less than the comparison is not a second opinion, and it must never be
+allowed to look like one.
 
 ### Nothing is downloaded
 
@@ -1151,7 +1167,12 @@ Each release carries its own verdict in words — *In your library*, *Recordings
 already in your library*, *Missing*, *Partly in your library*, *Your copy is
 shorter*, *Needs review*, *Not on the service*, *Could not be read* — and the
 reason the comparison gave. A release may be expanded to its recordings, each
-with its own state, duration and evidence.
+with its own state, duration and evidence — **every** recording, whatever it is
+eligible for: present, missing, needing review, unavailable, downloaded and not
+imported, refused by the last check. Eligibility decides what a download button
+may say, never what the list shows. A release whose recordings nobody knows
+(never read track by track, or stated without any) expands to a sentence saying
+so rather than to an empty list.
 
 A **Download** button appears only where the report established something as
 missing: on a missing release, on the missing recordings of a partly owned one,
@@ -1161,12 +1182,20 @@ by `streamrip/navidrome/discover.py`: two editions of one release are proposed
 once (the most complete), and a recording a proposed release already covers is
 not proposed again. It ignores the page's filter, and says so.
 
-Nothing uncertain, unavailable, uninspected or unsupported becomes a button. The
-confirmation shows what was checked — targets, provider, quality, destination,
-what is refused and why — and carries a token this process issued for exactly
-that check. After it runs, the page says what was downloaded and that Navidrome
-has to import it; it never claims a release is in the library before a new
-comparison says so.
+Nothing uncertain, unavailable, uninspected or unsupported becomes a button, and
+neither does a recording the newest check refused: the count on the card is what
+is still offerable, and a release whose missing recordings were *all* refused
+offers **Recheck** instead — the same tracks, checked again, since a refusal is
+an observation and not a permanent verdict.
+
+The confirmation names a target by what it is: a recording by its own title with
+its release beside it, a release by its title alone, each with its own refusal
+and evidence. Eight refused recordings of one release are eight names, not eight
+copies of the album's. It shows what was checked — targets, provider, quality,
+destination, what is refused and why — and carries a token this process issued
+for exactly that check. After it runs, the page says what was downloaded and
+that Navidrome has to import it; it never claims a release is in the library
+before a new comparison says so.
 
 ### Library ownership and download history are different facts
 

@@ -1125,3 +1125,96 @@ async def test_a_cached_identity_is_ignored_when_it_cannot_be_read(tmp_path):
 
     assert resolution.status is cat.LookupStatus.FOUND
     assert resolution.cached is False
+
+
+# -- what the cache keeps of a recording -----------------------------------
+#
+# A service states which artists a recording is by, with their own identifiers.
+# That evidence is what tells a featured appearance from a same-name act, so the
+# cache has to keep it: a warm read is weighed against a cold one, and a field
+# dropped on the way to disk is evidence the second read no longer has.
+
+
+def a_remote_track():
+    from streamrip.navidrome.models import RemoteTrack
+
+    return RemoteTrack(
+        source="tidal",
+        id="t-1",
+        album_id="al-1",
+        title="One",
+        artists=("Lantern Keep", "Nine Bells"),
+        artist_ids=("artist-1", "artist-3"),
+        disc_number=1,
+        track_number=1,
+        duration_ms=200_000,
+        isrc="QZAAA2500001",
+    )
+
+
+def test_a_cached_recording_keeps_the_identifiers_of_its_artists(tmp_path):
+    cache = make_cache(tmp_path, Clock())
+    track = a_remote_track()
+
+    cache.put("track", "tidal:test", "tidal", track.id, cat._track_payload(track))
+    stored = cache.get("track", "tidal:test", "tidal", track.id)
+    cache.close()
+
+    back = cat._track_from_payload("tidal", stored)
+
+    assert back.artist_ids == ("artist-1", "artist-3")
+    assert back.artists == ("Lantern Keep", "Nine Bells")
+    assert back == track
+
+
+def test_a_recording_cached_before_identifiers_were_kept_still_reads():
+    """An old payload has no identifiers: empty is the truth about it."""
+    back = cat._track_from_payload(
+        "tidal",
+        {
+            "track": {
+                "id": "t-1",
+                "album_id": "al-1",
+                "title": "One",
+                "artists": ["Lantern Keep"],
+            }
+        },
+    )
+
+    assert back.artist_ids == ()
+    assert back.artists == ("Lantern Keep",)
+
+
+def test_a_cache_written_before_identifiers_were_kept_is_read_as_it_is(tmp_path):
+    """Old rows stay usable: the cache is not migrated, and nothing is lost.
+
+    What such a payload states is a recording with credits and no identifiers,
+    which is exactly what it holds; the recording is weighed on its credits until
+    the entry expires or is refreshed.
+    """
+    cache = make_cache(tmp_path, Clock())
+    old_payload = {
+        "track": {
+            "source": "tidal",
+            "id": "t-old",
+            "album_id": "al-1",
+            "title": "One",
+            "artists": ["Lantern Keep"],
+            "disc_number": 1,
+            "track_number": 1,
+            "duration_ms": 200_000,
+            "isrc": "QZAAA2500001",
+            "explicit": False,
+            "available": True,
+        }
+    }
+    cache.put("track", "tidal:test", "tidal", "t-old", old_payload)
+    stored = cache.get("track", "tidal:test", "tidal", "t-old")
+    cache.close()
+
+    back = cat._track_from_payload("tidal", stored)
+
+    assert back.id == "t-old"
+    assert back.title == "One"
+    assert back.artists == ("Lantern Keep",)
+    assert back.artist_ids == ()

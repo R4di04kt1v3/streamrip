@@ -517,6 +517,11 @@ def validate(plan: dict, report: dict | None) -> Validation:
                 title=known.get("title") or entry.get("title"),
                 album_title=entry.get("album_title"),
                 artist=artists.get(album_id),
+                # The artist's own identifier, so a recording is weighed with
+                # the same evidence as the release it is on: without it, the
+                # release's identifiers have nothing to be compared with, and a
+                # name match could not be told from a same-name one.
+                artist_id=artist_ids.get(album_id, ""),
                 classification=MISSING_TRACK,
                 reported=(
                     ReportedTrack(

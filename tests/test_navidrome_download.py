@@ -718,6 +718,46 @@ async def test_a_preview_of_a_ready_target_says_ready():
     assert view["totals"]["executable"] == 1
 
 
+async def test_a_preview_names_each_recording_by_its_own_title():
+    """Eight recordings of one release are eight names, not one album title.
+
+    The confirmation listed every recording target under the release's own
+    title, so eight refused recordings read as eight copies of the same album
+    and a refusal said nothing about which recording it was about. The plan and
+    the report both know the titles; they are carried through.
+    """
+    plan = a_plan(
+        releases=(),
+        tracks=(
+            ("t1", "al-1", "One", "Album One"),
+            ("t2", "al-1", "Two", "Album One"),
+        ),
+    )
+    report = a_report(
+        album(
+            "al-1",
+            "Album One",
+            "partial_album",
+            tracks=(track("t1", "One"), track("t2", "Two"), track("t3", "Three")),
+        )
+    )
+
+    view = dl.preview(await prepared_for(plan=plan, report=report))
+
+    assert [target["id"] for target in view["targets"]] == ["t1", "t2"]
+    assert [target["title"] for target in view["targets"]] == ["One", "Two"]
+    assert [target["album_title"] for target in view["targets"]] == [
+        "Album One",
+        "Album One",
+    ]
+    # And it survives the serialization the page reads.
+    shown = json.loads(json.dumps(view))["targets"]
+    assert [(target["title"], target["album_title"]) for target in shown] == [
+        ("One", "Album One"),
+        ("Two", "Album One"),
+    ]
+
+
 # -- the download itself ---------------------------------------------------
 
 
