@@ -23,7 +23,18 @@ Three rules decide everything:
    one remote track per local track, before any statement about editions is
    made. Editions that turn out to hold the same recordings are reported as
    editions of one local release, and a recording several editions share is
-   counted once as missing, with all the releases that hold it.
+   counted once as missing, with all the releases that hold it. Which local
+   release a remote one is measured against is decided the same way: on the
+   album-level facts, and — where two candidates state the same facts, as a
+   standard edition and the deluxe one beside it do — on which of them actually
+   holds the recordings. Never on the order the library happened to list them.
+4. **One release is not the whole library.** A recording the chosen local
+   release does not hold is looked up across the rest of the library before it
+   is called missing, when the library was read in full and can answer: a bonus
+   track that lives on another edition, on a single or on a compilation is in
+   the library even though it is not on that release. Only a confirmation is
+   taken from that lookup — a recording the release could not place is never
+   downgraded by a library that has nothing to add.
 
 Streamrip's own matching primitives are the substrate: `MatchTrack`,
 `normalize_isrc`, `same_recording`, `version_tags` (via `normalize`) and
@@ -33,7 +44,7 @@ rules and the one-to-one assignment below add.
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..client.audio_match import MatchTrack, normalize_isrc
 from . import normalize
@@ -246,10 +257,14 @@ class LibraryIndex:
     ) -> GlobalMatch:
         """Whether the library has this recording, and on what evidence.
 
-        An ISRC settles it. Failing that, the same title by a shared artist with
-        a length the API's precision accounts for settles it — unless the local
-        track carries a *different* ISRC, which is a conflict worth recording
-        rather than a confirmation.
+        An ISRC settles it, unless the two titles name different versions: a
+        live take carrying the studio recording's code is a metadata conflict,
+        not a match, which is the rule the release-by-release comparison applies
+        to the same pair — and the same holds for two lengths further apart than
+        the API's precision accounts for. Failing an ISRC, the same title by a
+        shared artist with a length the API's precision accounts for settles it —
+        unless the local track carries a *different* ISRC, which is a conflict
+        worth recording rather than a confirmation.
 
         `exclude` names local tracks already spoken for: one local recording
         cannot stand in for two different remote ones.
@@ -259,6 +274,15 @@ class LibraryIndex:
         if isrc:
             for known in self.by_isrc.get(isrc, ()):
                 if known.id in taken:
+                    continue
+                if normalize.recording_tags(remote.title) != normalize.recording_tags(
+                    known.title
+                ):
+                    continue
+                if normalize.qualifiers_clash(remote.title, known.title):
+                    continue
+                gap = _duration_gap(remote.duration_ms, known.duration_ms)
+                if gap is not None and gap > DURATION_LIMIT_MS:
                     continue
                 return GlobalMatch(
                     TrackState.CONFIRMED,
@@ -397,7 +421,8 @@ def compare_artist(
 
     `library` is the whole library's index, when a scan read it: it answers for
     the releases an artist's own records cannot (a collaboration filed under
-    somebody else), and it is what turns "the artist does not have it" into "the
+    somebody else), it answers for the single recordings the chosen local release
+    does not hold, and it is what turns "the artist does not have it" into "the
     library does not have it".
     """
     if catalog.artist is None:
@@ -597,6 +622,7 @@ def _compare_album(
         )
 
     tracks = _compare_tracks(remote, chosen, absence_basis=absence_basis)
+    tracks, elsewhere = _look_up_elsewhere(tracks, library)
     state, state_reasons = _album_state(remote, chosen, tracks, absence_basis)
     stats = _counts(tracks)
     evidence = (
@@ -608,6 +634,11 @@ def _compare_album(
         ),
     )
     reason = (*reasons, *state_reasons)
+    if elsewhere:
+        reason = (
+            *reason,
+            f"{elsewhere} recording(s) are on other releases of the library",
+        )
     if ambiguous:
         reason = (*reason, "other candidates were considered and rejected")
     return AlbumComparison(
@@ -818,7 +849,19 @@ def _candidates(
 def _choose_candidate(
     remote: RemoteAlbum, candidates: tuple[AlbumRecord, ...]
 ) -> tuple[AlbumRecord | None, tuple[AlbumRecord, ...], list[Evidence], list[str]]:
-    """The best-supported candidate, or none when two are equally plausible."""
+    """The best-supported candidate, or none when two are equally plausible.
+
+    The comparison is between *all* the candidates, not between the first one
+    and the rest: a release filed in the library before the right one must not
+    be preferred to it merely by being first. Candidates the album-level facts
+    score equally — a standard edition and the deluxe one filed beside it are
+    both "same title, same artist, same year" — are separated by their contents,
+    which is the only evidence that says which of them holds this release's
+    recordings. When contents cannot separate them either, nothing does: the
+    pairing is refused rather than guessed, and the release is then answered for
+    by the library, recording by recording, or left undecided when the library
+    cannot answer. The inventory's order never decides anything.
+    """
     scored = [
         (evidence, album)
         for album in candidates
@@ -832,26 +875,101 @@ def _choose_candidate(
             [],
             ["the only releases of this title belong to another artist"],
         )
-    best_evidence, best = scored[0]
-    best_score = _evidence_score(best_evidence)
-    tied = [
-        album
-        for evidence, album in scored[1:]
+    best_score = max(_evidence_score(evidence) for evidence, _ in scored)
+    leading = [
+        (evidence, album)
+        for evidence, album in scored
         if _evidence_score(evidence) == best_score
     ]
-    if tied and best_score < 2:
-        return (
-            None,
-            candidates,
-            best_evidence,
-            [f"{len(tied) + 1} candidates are equally plausible"],
-        )
+    best_evidence, best = leading[0]
+    tied = tuple(album for _, album in leading[1:])
+    if len(leading) > 1:
+        decided = _by_contents(remote, leading)
+        if decided is not None:
+            best, best_evidence = decided
+            tied = tuple(album for _, album in leading if album is not best)
+        else:
+            return (
+                None,
+                candidates,
+                best_evidence,
+                [f"{len(leading)} candidates are equally plausible"],
+            )
     reasons = [
         f"{item.detail}"
         for item in best_evidence
         if item.weight in {"strong", "conflicting"}
     ]
-    return best, tuple(tied), best_evidence, reasons
+    return best, tied, best_evidence, reasons
+
+
+def _by_contents(
+    remote: RemoteAlbum, leading: list[tuple[list[Evidence], AlbumRecord]]
+) -> tuple[AlbumRecord, list[Evidence]] | None:
+    """The one candidate whose release holds this release's recordings.
+
+    Only asked when the album-level facts are equal, and answered only when one
+    candidate holds strictly more of the recordings than the others: two
+    candidates that hold the same number are not separated by this, and a
+    candidate that holds none of them says nothing.
+    """
+    if not remote.tracks:
+        return None
+    counted = [
+        (_content_overlap(remote, album), album, evidence)
+        for evidence, album in leading
+    ]
+    most = max(count for count, _, _ in counted)
+    if most == 0:
+        return None
+    winners = [(album, evidence) for count, album, evidence in counted if count == most]
+    if len(winners) > 1:
+        return None
+    return winners[0]
+
+
+def _content_overlap(remote: RemoteAlbum, album: AlbumRecord) -> int:
+    """How many of a release's recordings this local release holds.
+
+    The same test a track comparison applies — a shared ISRC, or the same main
+    title with the same version tags, no clashing qualifier, an agreeing artist
+    and a length within the tolerance — asked of every track rather than of one
+    pair. Supporting evidence for choosing between candidates: it never
+    confirms a recording on its own (that is `_compare_track`'s job).
+    """
+    codes = {code for track in album.tracks if (code := _first_isrc(track))}
+    by_title: dict[str, list[TrackRecord]] = {}
+    for track in album.tracks:
+        by_title.setdefault(normalize.title_key(track.title), []).append(track)
+    held = 0
+    for track in remote.tracks:
+        if (code := normalize_isrc(track.isrc)) and code in codes:
+            held += 1
+            continue
+        for local in by_title.get(normalize.title_key(track.title), ()):
+            if normalize.recording_tags(track.title) != normalize.recording_tags(
+                local.title
+            ):
+                continue
+            if normalize.qualifiers_clash(track.title, local.title):
+                continue
+            if (
+                track.artists
+                and local.artists
+                and not _artists_agree(track.artists, local.artists)
+            ):
+                continue
+            gap = _duration_gap(track.duration_ms, local.duration_ms)
+            if gap is not None and gap > DURATION_LIMIT_MS:
+                continue
+            held += 1
+            break
+    return held
+
+
+def _first_isrc(track: TrackRecord) -> str | None:
+    """The recording code of a local track, normalized, when it has one."""
+    return normalize_isrc(track.isrc[0]) if track.isrc else None
 
 
 def _artist_scope_answers(remote: RemoteAlbum, artist_names: tuple[str, ...]) -> bool:
@@ -1252,6 +1370,96 @@ def _unmatched_state(
     return TrackState.MISSING
 
 
+#: The states a recording can be in when the chosen local release did not
+#: account for it, and which the rest of the library may still answer for.
+_LOOKUP_STATES = frozenset(
+    {
+        TrackState.MISSING,
+        TrackState.AMBIGUOUS,
+        TrackState.UNKNOWN,
+        TrackState.UNAVAILABLE,
+    }
+)
+
+
+def _look_up_elsewhere(
+    tracks: tuple[TrackComparison, ...], library: LibraryIndex | None
+) -> tuple[tuple[TrackComparison, ...], int]:
+    """Unmatched recordings, looked up across the whole library.
+
+    A recording the chosen local release does not hold can still be in the
+    library: on another edition of the release, on a single, on a compilation,
+    on somebody else's album. Comparing it against one local release and
+    stopping there is what turns a bonus track into a false absence, so every
+    recording the release left unaccounted for is asked of the library — when,
+    and only when, the library was read in full and can answer.
+
+    Only a confirmation is taken from this, and one admission: a recording the
+    release could not place, whose title the library does hold under a different
+    code, is `ambiguous` rather than missing — the pair may be one recording
+    re-released under a new code, and saying "missing" of it would both overstate
+    what is known and offer a download of something already there. Nothing else
+    changes: a rejection keeps the evidence it was rejected on, doubt stays
+    doubt, and a library that has nothing to add leaves the verdict as it was.
+    """
+    if library is None or not library.trusted:
+        return tracks, 0
+    taken = {track.local.id for track in tracks if track.local is not None}
+    elsewhere = 0
+    resolved: list[TrackComparison] = []
+    for track in tracks:
+        if track.state not in _LOOKUP_STATES:
+            resolved.append(track)
+            continue
+        found = library.look(track.remote, exclude=taken)
+        if found.state is TrackState.CONFIRMED and found.track is not None:
+            taken.add(found.track.id)
+            elsewhere += 1
+            resolved.append(
+                replace(
+                    track,
+                    state=TrackState.CONFIRMED,
+                    local=found.track,
+                    duration_delta_ms=_duration_gap(
+                        track.remote.duration_ms, found.track.duration_ms
+                    ),
+                    evidence=(
+                        *track.evidence,
+                        *found.evidence,
+                        Evidence(
+                            "library",
+                            "strong",
+                            f"on another release of the library, {found.track.id}",
+                        ),
+                    ),
+                )
+            )
+            continue
+        if found.state is TrackState.AMBIGUOUS and track.state is TrackState.MISSING:
+            resolved.append(
+                replace(
+                    track,
+                    state=TrackState.AMBIGUOUS,
+                    evidence=(*track.evidence, *found.evidence),
+                )
+            )
+            continue
+        resolved.append(
+            replace(
+                track,
+                evidence=(
+                    *track.evidence,
+                    Evidence(
+                        "library",
+                        "supporting",
+                        "no other release of the library has it either",
+                    ),
+                ),
+            )
+        )
+    return tuple(resolved), elsewhere
+
+
 def _assign(
     pairs: dict[int, list[_Option]],
 ) -> dict[int, _Option]:
@@ -1366,10 +1574,17 @@ def _same_release(remote: RemoteAlbum, local: AlbumRecord) -> bool:
     ids, so requiring them to match would call every release an edition. What
     both sides state is what decides — title, edition, UPC when both have one,
     year, and the number of tracks.
+
+    The edition is compared only when both sides name one. A service states it
+    as its own field, a library often states it only in the title, and neither
+    absence is a disagreement: a release whose titles, year, track count and
+    recordings are the same one is the same release, whatever one side left
+    unsaid.
     """
     if not normalize.same_text(remote.title, local.title):
         return False
-    if (remote.version or "") != (local.version or ""):
+    theirs, ours = normalize.fold(remote.version), normalize.fold(local.version)
+    if theirs and ours and theirs != ours:
         return False
     if remote.upc and local.upc and remote.upc != local.upc:
         return False

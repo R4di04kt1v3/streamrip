@@ -570,6 +570,36 @@ An unmatched track is `ambiguous` when a plausible local track was considered
 (main titles agree) and `missing` only when nothing plausible was there and local
 absence is established. Otherwise it is `unknown`.
 
+### One release is not the whole library
+
+A recording the chosen local release does not hold is looked up across the rest of
+the library before it is called missing, whenever the library was read in full
+(`Library coverage: verified`) — a bonus track on another edition, on a single, on
+a compilation or on somebody else's album is in the library even though it is not
+on that release. What the lookup finds is recorded as evidence
+(`the library has this title by the same artist, on <track id>`, or the shared
+ISRC) and the assembler's summary says how many recordings were settled that way.
+
+Only a **confirmation** is taken from the lookup. A recording the release could not
+place keeps the verdict and the rejection evidence it had: a library that has
+nothing to add never turns `ambiguous` into `missing`, and never confirms a pair
+the release-by-release comparison rejected. When the library was not read in full,
+the release's own answer stands as it did before.
+
+### The release the comparison is made against
+
+Every candidate the title and UPC indexes produce is scored on its album-level
+facts — UPC, title, album artist, year, track count, edition — and the best
+supported one is compared. Candidates that state the same facts, as a standard
+album and the deluxe edition filed beside it usually do, are separated by their
+**contents**: the one that actually holds this release's recordings is the one the
+comparison uses. The order the library listed them in is never evidence, and a
+release filed first does not stand in for the right one. When neither the facts nor
+the contents separate two candidates, nothing does: the pairing is refused rather
+than guessed, and the release is then settled recording by recording against the
+library — or reported as `uncertain_match` when the library was not read in full
+and cannot answer.
+
 ### One-to-one, and why it matters
 
 The same local track cannot satisfy two remote tracks. Assignment maximizes the
@@ -597,6 +627,14 @@ remote editions that reach the same local release are reported as editions of it
 the second says which release it is an edition of, and a recording both editions
 hold is counted **once** in `Missing recordings`, with the releases that hold it.
 A remaster is not assumed identical: its tracks still have to confirm.
+
+The edition is compared only when both sides name one: a service states it as its
+own field, a library usually states it in the title or not at all, and an absent
+tag is not a disagreement — a release whose titles, year, track count and
+recordings all agree is the same release, whatever one side left unsaid. A title
+made only of symbols or pictographs folds to nothing and is therefore never the
+same text as another: such a release is reported as `equivalent_edition` rather
+than `complete`, however well every one of its recordings confirms.
 
 ### Absence
 
@@ -626,6 +664,12 @@ through a `LibraryIndex` built once per scan:
 | every recording, on other releases | `equivalent_edition` |
 | some of them | `additional_tracks` (only the others are reported missing) |
 | none | `missing_album` |
+
+The same index answers for the recordings of a release that *was* found in the
+library but does not hold them all: its unmatched tracks are looked up before any
+of them is called missing (see *One release is not the whole library*). A release
+the library has, minus a track that another local release has, is therefore not
+reported as short of anything.
 
 That index is only trusted when the library was read through the album index and
 no release came back short of tracks; otherwise it still confirms what it finds
