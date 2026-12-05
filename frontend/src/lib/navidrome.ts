@@ -123,6 +123,10 @@ export interface NvRelease {
   title: string;
   state: string;
   label: string;
+  // What the release's own identifiers and credits said about belonging to the
+  // artist whose catalog listed it: "confirmed", "conflicting", "insufficient",
+  // or empty for a comparison written before it was read.
+  association: string;
   reason: string;
   year: number | null;
   date: string | null;

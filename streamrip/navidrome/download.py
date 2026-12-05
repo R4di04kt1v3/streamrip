@@ -56,7 +56,12 @@ from .lock import LOCK_NAME, ExecutionLock, LockError
 from .models import RemoteTrack, TrackState
 from .normalize import same_text
 lazy from ..client import Client
-lazy from .compare import LibraryIndex, recording_facts
+lazy from .compare import (
+    CONFLICTING_ASSOCIATION,
+    LibraryIndex,
+    association,
+    recording_facts,
+)
 
 logger = logging.getLogger("streamrip")
 
@@ -130,6 +135,10 @@ CAUSE_DETAILS = {
         "same-titled recording in the library cannot be told apart from it"
     ),
     "provider_failed": "the service could not be asked: nothing was learnt about it",
+    "association_conflict": (
+        "the service lists it under this artist, and the release's own credits "
+        "do not support that"
+    ),
 }
 
 
@@ -266,6 +275,9 @@ class Target:
     title: str | None = None
     album_title: str | None = None
     artist: str | None = None
+    #: The provider's identifier for that artist, when the report knew it: what
+    #: the release's own identifiers are compared against.
+    artist_id: str = ""
     #: The state the report gave it when it was chosen.
     classification: str = ""
     #: The recordings it holds, as the report knew them.
@@ -390,7 +402,7 @@ def validate(plan: dict, report: dict | None) -> Validation:
             "`navidrome select`, or derive it with `navidrome execution retry`"
         )
 
-    albums, tracks, artists = _report_index(report, problems)
+    albums, tracks, artists, artist_ids = _report_index(report, problems)
     if isinstance(report, dict):
         if str(report.get("scan_id") or "") != scan_id:
             problems.append(
@@ -426,6 +438,13 @@ def validate(plan: dict, report: dict | None) -> Validation:
                 "why this release was chosen"
             )
             continue
+        if str(album.get("association") or "") == "conflicting":
+            problems.append(
+                f"the release {album_id} is listed under this artist by the "
+                "service, and its own credits do not support that: it was never "
+                "established as missing, so a new selection is needed"
+            )
+            continue
         state = str(album.get("state") or "")
         if state != MISSING_RELEASE:
             problems.append(
@@ -448,6 +467,7 @@ def validate(plan: dict, report: dict | None) -> Validation:
                 title=entry.get("title") or album.get("title"),
                 album_title=entry.get("title") or album.get("title"),
                 artist=artists.get(album_id),
+                artist_id=artist_ids.get(album_id, ""),
                 classification=state,
                 reported=_reported_tracks(album),
             )
@@ -460,6 +480,20 @@ def validate(plan: dict, report: dict | None) -> Validation:
         album_id = str(entry.get("album_id") or "")
         if str(entry.get("source") or "").strip().lower() != source:
             problems.append(f"the recording {track_id} names another provider")
+            continue
+        album = albums.get(album_id) if album_id else None
+        if (
+            isinstance(album, dict)
+            and str(album.get("association") or "") == "conflicting"
+        ):
+            # A recording of a release the service lists under this artist and the
+            # release attributes to somebody else is refused for the same reason
+            # the release is: the association is what is unverified.
+            problems.append(
+                f"the recording {track_id} belongs to the release {album_id}, which "
+                "the service lists under this artist while its own credits do not "
+                "support that: a new selection is needed"
+            )
             continue
         known = tracks.get(track_id)
         if known is None:
@@ -489,6 +523,11 @@ def validate(plan: dict, report: dict | None) -> Validation:
                         id=track_id,
                         title=known.get("title") or entry.get("title"),
                         isrc=known.get("isrc"),
+                        # A recording chosen on its own is weighed with the same
+                        # evidence as one inside a release: its credits and its
+                        # length, when the report kept them.
+                        artists=_credits(known.get("artists")),
+                        duration_ms=_milliseconds(known.get("duration_ms")),
                     ),
                 ),
             )
@@ -533,33 +572,40 @@ def validate(plan: dict, report: dict | None) -> Validation:
 
 def _report_index(
     report: dict | None, problems: list[str]
-) -> tuple[dict[str, dict], dict[str, dict], dict[str, str]]:
-    """The report's releases and recordings by id, and which artist holds each."""
+) -> tuple[dict[str, dict], dict[str, dict], dict[str, str], dict[str, str]]:
+    """The report's releases and recordings by id, with the artist of each.
+
+    Two maps for the artist: the name it is shown by, and the provider's own
+    identifier — the second is what a release's identifiers are compared against
+    when the catalog's association is weighed.
+    """
     albums: dict[str, dict] = {}
     tracks: dict[str, dict] = {}
     artists: dict[str, str] = {}
+    artist_ids: dict[str, str] = {}
     if not isinstance(report, dict):
         problems.append("the selection's report could not be read")
-        return albums, tracks, artists
+        return albums, tracks, artists, artist_ids
     try:
         current = reports.normalize(report)
     except reports.ReportError as e:
         problems.append(str(e))
-        return albums, tracks, artists
+        return albums, tracks, artists, artist_ids
     for entry in current.get("artists") or []:
-        name = (entry.get("remote") or {}).get("name") or (
-            entry.get("local") or {}
-        ).get("name")
+        remote = entry.get("remote") or {}
+        name = remote.get("name") or (entry.get("local") or {}).get("name")
+        remote_id = str(remote.get("id") or "")
         for album in entry.get("albums") or []:
             album_id = str(album.get("id") or "")
             if not album_id:
                 continue
             albums[album_id] = album
             artists[album_id] = name
+            artist_ids[album_id] = remote_id
             for track in album.get("tracks") or []:
                 if isinstance(track, dict) and track.get("id"):
                     tracks[str(track["id"])] = track
-    return albums, tracks, artists
+    return albums, tracks, artists, artist_ids
 
 
 def _reported_tracks(album: dict) -> tuple[ReportedTrack, ...]:
@@ -619,8 +665,19 @@ async def revalidate(
     target is also read from the service, which is what execution always does —
     a plan is not proof that the release is still there, unchanged.
     """
+    # One verdict per parent release, for the whole batch: a selection of ten
+    # recordings of one release asks about that release once.
+    parents: dict[str, str] = {}
+    notes: list[str] = list(validation.notes)
     checks = [
-        await _check(target, index=index, client=client, provider=provider)
+        await _check(
+            target,
+            index=index,
+            client=client,
+            provider=provider,
+            parents=parents,
+            notes=notes,
+        )
         for target in validation.targets
     ]
     prepared = Prepared(
@@ -631,7 +688,7 @@ async def revalidate(
         inventory=dict(inventory or {}),
         provider_checked=provider,
         history=history,
-        notes=validation.notes,
+        notes=tuple(notes),
     )
     logger.debug(
         "revalidated %s target(s): %s ready",
@@ -647,13 +704,36 @@ async def _check(
     index: LibraryIndex | None,
     client: Client | None,
     provider: bool,
+    parents: dict[str, str] | None = None,
+    notes: list[str] | None = None,
 ) -> Check:
     """One target: the service first (when asked), then the library."""
     reported = target.reported
     if provider and client is not None:
-        state, detail, reported, transient = await _provider_facts(
+        state, detail, reported, transient, found = await _provider_facts(
             target, client, reported
         )
+        if state and found == CONFLICTING_ASSOCIATION and index is not None:
+            # The association is not supported, but the recordings may still be
+            # here: that is a fact about the library, and it is kept.
+            presence = _presence(target, reported, index)
+            if presence.present and not (presence.missing or presence.unsettled):
+                return Check(
+                    target=target,
+                    state=ALREADY_PRESENT,
+                    detail="the library has it now",
+                    cause="association_conflict",
+                    present=tuple(presence.present),
+                )
+            return Check(
+                target=target,
+                state=UNCERTAIN,
+                detail=detail,
+                cause="association_conflict",
+                present=tuple(presence.present),
+                missing=tuple(presence.missing),
+                conflicts=tuple(presence.conflicts),
+            )
         if state:
             return Check(
                 target=target,
@@ -662,6 +742,37 @@ async def _check(
                 cause="provider_failed" if transient else "",
                 transient=transient,
             )
+        if target.kind == TRACK and client is not None and target.album_id:
+            # A recording chosen on its own inherits its release's association,
+            # and a report written before associations were recorded says
+            # nothing about it: read the release and weigh it here, once per
+            # release for the whole batch.
+            reached = await _parent_association(
+                target, client, parents if parents is not None else {}, notes
+            )
+            if reached == CONFLICTING_ASSOCIATION:
+                presence = _presence(target, reported, index) if index else None
+                if (
+                    presence is not None
+                    and presence.present
+                    and not (presence.missing or presence.unsettled)
+                ):
+                    return Check(
+                        target=target,
+                        state=ALREADY_PRESENT,
+                        detail="the library has it now",
+                        cause="association_conflict",
+                        present=tuple(presence.present),
+                    )
+                return Check(
+                    target=target,
+                    state=UNCERTAIN,
+                    detail=CAUSE_DETAILS["association_conflict"],
+                    cause="association_conflict",
+                    present=tuple(presence.present) if presence else (),
+                    missing=tuple(presence.missing) if presence else (),
+                    conflicts=tuple(presence.conflicts) if presence else (),
+                )
 
     if index is None:
         return Check(
@@ -818,10 +929,53 @@ def _cause_of(track: ReportedTrack) -> str:
     return "isrc_conflict"
 
 
+async def _parent_association(
+    target: Target,
+    client: Client,
+    parents: dict[str, str],
+    notes: list[str] | None = None,
+) -> str:
+    """Whether the release this recording is on involves the artist, once.
+
+    The answer is kept for the batch, so a selection of several recordings of
+    one release asks the service about it once. A request that fails is not an
+    answer: the recording is then weighed on its own evidence, as it would have
+    been before, and the run says so.
+    """
+    album_id = target.album_id
+    if album_id in parents:
+        return parents[album_id]
+    try:
+        album = await read_album(client, target.source, album_id)
+    except CatalogError as e:
+        logger.debug("the release %s could not be read: %s", album_id, e)
+        if notes is not None:
+            note = (
+                f"the release {album_id} could not be read, so the recordings "
+                "chosen from it were checked without it"
+            )
+            if note not in notes:
+                notes.append(note)
+        parents[album_id] = ""
+        return ""
+    found = association(
+        album,
+        artist_id=target.artist_id,
+        names=(target.artist,) if target.artist else (),
+    )
+    parents[album_id] = found.state
+    return found.state
+
+
 async def _provider_facts(
     target: Target, client: Client, reported: Sequence[ReportedTrack]
-) -> tuple[str, str, tuple[ReportedTrack, ...], bool]:
-    """The service's current word on a target: state, detail, recordings, transient.
+) -> tuple[str, str, tuple[ReportedTrack, ...], bool, str]:
+    """The service's current word on a target.
+
+    In order: the state, its detail, its recordings, whether the refusal was a
+    failed request, and what the release says about belonging to the artist whose
+    catalog listed it (``""`` when the target is a single recording, which has no
+    catalog membership of its own).
 
     `transient` is true only when the service could not be asked: that is a
     failed request, not a fact about the release, and it must not outlive the
@@ -830,8 +984,34 @@ async def _provider_facts(
     try:
         if target.kind == RELEASE:
             album = await read_album(client, target.source, target.id)
+            # What the release itself says about belonging to the artist whose
+            # catalog listed it, on the service's own answer: a selection made
+            # before this rule existed is checked against it too.
+            found = association(
+                album,
+                artist_id=target.artist_id,
+                names=(target.artist,) if target.artist else (),
+            )
+            if found.state == CONFLICTING_ASSOCIATION:
+                return (
+                    UNCERTAIN,
+                    (
+                        f"the service lists it under {target.artist or 'this artist'}, "
+                        "and the release's own credits do not support that: the "
+                        "association is unverified"
+                    ),
+                    reported,
+                    False,
+                    CONFLICTING_ASSOCIATION,
+                )
             if album.available is False:
-                return UNAVAILABLE, "the service cannot supply it now", reported, False
+                return (
+                    UNAVAILABLE,
+                    "the service cannot supply it now",
+                    reported,
+                    False,
+                    "",
+                )
             if (
                 target.title
                 and album.title
@@ -845,6 +1025,7 @@ async def _provider_facts(
                     ),
                     reported,
                     False,
+                    "",
                 )
             # The service may name its recordings without describing them (an
             # album answer with track ids only): what the report already knew
@@ -870,7 +1051,7 @@ async def _provider_facts(
             # are not the same release.
             changed = _contents_changed(reported, current)
             if changed:
-                return UNCERTAIN, changed, reported, False
+                return UNCERTAIN, changed, reported, False, ""
             stated = len(current) or album.track_count
             if reported and stated and stated != len(reported):
                 return (
@@ -882,6 +1063,7 @@ async def _provider_facts(
                     ),
                     reported,
                     False,
+                    "",
                 )
             if current and album.track_count and len(current) < album.track_count:
                 # A short track list is a short answer, not a short release.
@@ -890,17 +1072,19 @@ async def _provider_facts(
                     "the service returned fewer tracks than it says the release holds",
                     reported,
                     False,
+                    "",
                 )
-            return READY, "", current or tuple(reported), False
+            return READY, "", current or tuple(reported), False, found.state
         track = await read_track(client, target.source, target.id)
         if track.available is False:
-            return UNAVAILABLE, "the service cannot supply it now", reported, False
+            return UNAVAILABLE, "the service cannot supply it now", reported, False, ""
         if target.title and track.title and not same_text(track.title, target.title):
             return (
                 UNCERTAIN,
                 f"the service now calls it {track.title!r}: its identity changed",
                 reported,
                 False,
+                "",
             )
         return (
             READY,
@@ -911,9 +1095,10 @@ async def _provider_facts(
                 ),
             ),
             False,
+            "",
         )
     except CatalogError as e:
-        return UNCERTAIN, f"the service could not be asked: {e}", reported, True
+        return UNCERTAIN, f"the service could not be asked: {e}", reported, True, ""
 
 
 def _contents_changed(

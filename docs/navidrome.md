@@ -491,6 +491,70 @@ held back. `schema_version`, `source`, `artist` (or `null` plus `candidates`),
 `coverage`, `listed`, `release_types`, `notes`, `totals`, `failures`, and every
 album with its tracks — each carrying its `source`.
 
+### Which artist a release belongs to
+
+A service's artist catalog is a list of releases it associates with an artist,
+and that association is the service's statement, not a fact of the release.
+Ownership and participation are two different facts, and
+`compare.association` weighs both, from the release's own metadata, in this
+order:
+
+1. **The release's own identifiers name the artist** → `confirmed`: the release
+   is theirs.
+2. **The release's album credit carries this artist's name while its identifier
+   belongs to somebody else** → `conflicting`: two artists of one name, and the
+   identifier is what tells them apart.
+3. **A recording names the artist** → `participating`. A recording's own
+   identifiers settle it when the service states them (Tidal and Spotify send
+   artist objects with ids; Qobuz credits its recordings in display strings and
+   states none). When they do not, a recording that credits the artist's name —
+   or an alias — settles it. An album artist is not an exhaustive list of
+   everybody on the release, so a release belonging to another artist is not
+   evidence that this one does not appear on it.
+4. **A recording carries this artist's name but its own identifier names
+   somebody else** → `conflicting`: the same-name case one level down, and a
+   case for review rather than for a verdict.
+5. **The release's identifiers name somebody else, and no recording names this
+   artist** → `conflicting`.
+6. **No identifiers anywhere, the release naming this artist** → `confirmed`.
+7. **No identifiers anywhere, both the release and its recordings naming
+   somebody else** → `conflicting`, on names alone, and said as such.
+8. **Nothing usable** — no identifiers, or credits missing on a side →
+   `insufficient`, which changes nothing. A missing credit is never reported as
+   a wrong association.
+
+Nothing is inferred from a title or a length, and no alias is invented: the
+names weighed are the artist's own and the ones a caller supplies (a sort name,
+for instance).
+
+What each state does:
+
+* **`confirmed`** — as before. The comparison decides what the library has of it.
+* **`participating`** — a legitimate association and not ownership: the release
+  keeps whatever verdict its recordings earn, and its reasons say that it belongs
+  to another artist and its recordings credit this one. It stays discoverable and
+  downloadable when otherwise eligible: the selection policy is the release's
+  own, unchanged.
+* **`conflicting`** — a release that would otherwise be *missing* becomes
+  `uncertain_match`, shown as **Needs review** with the contradiction in its
+  reasons and its evidence. It is not offered — not as a whole, not per
+  recording, not by *Download all missing* — and a selection that predates the
+  rule is refused when it is revalidated. A conflicting release whose recordings
+  the library verifiably **has** keeps that verdict: presence is a fact of its
+  own, and a wrong association does not undo it.
+* **`insufficient`** — nothing changes, and nothing is claimed.
+
+The catalog's membership is never revised: the release stays in the report and
+in the discography with the provider's own metadata exactly as it came.
+
+A comparison written before associations were recorded says nothing about them
+(`association` empty). A release target is then weighed against the release the
+service returns at check time; a **recording** target is weighed against its
+parent release, read once per release for the whole batch, so ten recordings of
+one release are one question about it. A parent release that cannot be read is
+not an answer: the recording is weighed on its own evidence, the run says the
+release could not be read, and nothing is refused for it.
+
 ### Nothing is downloaded
 
 `catalog` calls only the metadata side of an upstream client. Downloads remain
@@ -1344,12 +1408,13 @@ they are: running streamrip needs no Node.
   came: of one artist's 46 listed releases, two were credited — album artist and
   recording alike — to another artist entirely, with an artist id that was not
   the one asked for. Those are neither collaborations (nothing on them credits
-  the artist) nor an attribution this project made. The comparison reports such
-  a release as missing from the library, and it may be downloaded, because two
-  credits and two codes are not proof of two recordings — and not proof of one
-  either. Whether such a release is the same audio under another name cannot be
-  settled from metadata alone, so nothing here claims it. Treat it as needs
-  review when the title and length match something the library already holds.
+  the artist) nor an attribution this project made. Since `2.8.4+navidrome.5`
+  such a release is `uncertain_match` under **Needs review** and is never
+  offered. What the association *cannot* settle is whether the audio is the same
+  recording under another name: that needs identifiers or credits that agree, and
+  nothing here infers it from a title and a length. A release the provider states
+  no identifiers for, and which names no artist anywhere, is `insufficient`: it is
+  reported exactly as it was, and reviewed by a person.
 
 ## What the API gives, and what it does not
 

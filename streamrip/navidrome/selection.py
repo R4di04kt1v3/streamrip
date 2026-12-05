@@ -169,6 +169,16 @@ def _offer(album: dict, source: str | None, artist: str | None) -> Offer:
         reason = _WHY.get(_state(state), "not established as missing: review it first")
         if state == AlbumState.MISSING_ALBUM.value and not inspected:
             reason = "its tracks were never inspected: review it before choosing it"
+    if str(album.get("association") or "") == "conflicting":
+        # The release's own credits do not support the catalog's association, so
+        # neither it nor its recordings are offered: what is unverified is
+        # whether any of it is this artist's at all.
+        eligible = False
+        tracks = []
+        reason = (
+            "the service lists it under this artist, and the release's own "
+            "credits do not support that: review it before choosing it"
+        )
     return Offer(
         source=known,
         album_id=album_id,
@@ -492,7 +502,14 @@ def problems(plan: dict) -> list[str]:
             if not isinstance(entry, dict):
                 found.append(f"a {key} entry is not an object")
                 continue
-            entity = str(entry.get("album_id") or entry.get("track_id") or "")
+            # A recording is identified by its own id, not by the release it is
+            # on: two recordings of one release are two things to fetch, and a
+            # plan naming both is the ordinary shape of a partly-held album.
+            entity = (
+                str(entry.get("track_id") or entry.get("album_id") or "")
+                if key == "tracks"
+                else str(entry.get("album_id") or "")
+            )
             if not entity:
                 found.append(f"a {key} entry has no id")
                 continue

@@ -201,6 +201,10 @@ def _album(album) -> dict:
         "unresolved": [track.remote.id for track in album.unresolved_tracks],
         "local_only": [track.id for track in album.local_only],
         "reasons": list(album.reasons),
+        # What the release's own identifiers and credits said about belonging to
+        # the artist whose catalog listed it: `confirmed`, `conflicting`, or
+        # `insufficient` when it stated nothing that settles it.
+        "association": album.association,
         "evidence": [
             {"kind": item.kind, "weight": item.weight, "detail": item.detail}
             for item in album.evidence

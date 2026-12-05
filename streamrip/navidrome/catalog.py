@@ -1229,6 +1229,11 @@ def _remote_track(source: str, item: dict, album_id: str) -> RemoteTrack | None:
         title=title,
         artists=tuple(_names(item.get("artists")))
         or tuple(qobuz_artists(item) if source == "qobuz" else ()),
+        # Only the services that name a recording's artists as objects state
+        # their identifiers. Qobuz credits its tracks in display strings, so a
+        # Qobuz recording carries names and no ids — which is what the catalog
+        # membership rule has to know before it weighs anything.
+        artist_ids=_track_artist_ids(item),
         disc_number=_int(
             safe_get(item, "disc_number")
             or safe_get(item, "media_number")
@@ -1370,6 +1375,19 @@ def _artist_ids(resp: dict) -> tuple[str, ...]:
     ]
     if main := _text(safe_get(resp, "artist", "id")):
         ids.append(main)
+    return tuple(dict.fromkeys(value for value in ids if value))
+
+
+def _track_artist_ids(item: dict) -> tuple[str, ...]:
+    """The identifiers a recording states for its own artists, if it states any.
+
+    The same shape the album answer uses (`artists`, and a single `artist`
+    object), plus Qobuz's `performer` where it names one artist as an object
+    rather than in a credit string. Nothing is derived from a name.
+    """
+    ids = list(_artist_ids(item))
+    if performer := _text(safe_get(item, "performer", "id")):
+        ids.append(performer)
     return tuple(dict.fromkeys(value for value in ids if value))
 
 

@@ -50,6 +50,11 @@ ARTIST = "Lantern Keep"  # the artist the selection is about
 OTHER = "Harbour Lights"  # somebody else's song of the same name
 THIRD = "Wayfarer"  # the artist the release under test is credited to
 
+#: One provider identifier per fixture artist, so a release's own identifiers
+#: agree with the artist whose catalog lists it — which is what a real provider
+#: states, and what the association rule reads first.
+ARTIST_IDS = {ARTIST: "q-artist", THIRD: "q-third", OTHER: "q-other"}
+
 #: The library's codes, and the release's own. They are shaped like ISRCs
 #: (country, registrant, year, designation) without naming anybody's recording.
 THEIRS = "QZAAA2500001"
@@ -89,7 +94,7 @@ def local_album(album_id: str, title: str, *, artist: str, tracks=()) -> AlbumRe
         id=album_id,
         title=title,
         albumartist=artist,
-        artist_ids=(f"id-{artist}",),
+        artist_ids=(ARTIST_IDS.get(artist, "q-other"),),
         year=2020,
         track_count=len(tracks) or None,
         tracks=tuple(tracks),
@@ -140,7 +145,7 @@ def release(
         id=album_id,
         title=title,
         albumartist=artist,
-        artist_ids=(f"id-{artist}",),
+        artist_ids=(ARTIST_IDS.get(artist, "q-other"),),
         year=2026,
         upc="0000000000001",
         track_count=1,
@@ -191,7 +196,11 @@ def compared(remote: RemoteAlbum, index=None, *, local=None) -> AlbumState:
     """What the comparison says of one release, against the whole library."""
     catalog = Catalog(
         source="qobuz",
-        artist=RemoteArtist(source="qobuz", id="q-1", name=remote.albumartist),
+        artist=RemoteArtist(
+            source="qobuz",
+            id=ARTIST_IDS.get(remote.albumartist, "q-other"),
+            name=remote.albumartist,
+        ),
         albums=(remote,),
         coverage=Coverage.COMPLETE,
     )
@@ -269,7 +278,7 @@ def a_report(remote: RemoteAlbum, *, credits: bool = True) -> dict:
         "artists": [
             {
                 "remote": {
-                    "id": "q-1",
+                    "id": ARTIST_IDS.get(remote.albumartist, "q-other"),
                     "name": remote.albumartist,
                     "album_count": 1,
                 },

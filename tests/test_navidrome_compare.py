@@ -1433,7 +1433,7 @@ def test_the_command_can_check_a_release_against_the_whole_library(
         "r1",
         "Shared Song",
         albumartist="Artist, Other",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         tracks=(remote_track("rt1", "Shared Song"),),
         track_count=1,
     )
@@ -1724,7 +1724,7 @@ def test_a_collaboration_release_the_library_has_elsewhere_is_an_edition():
         "ra-1",
         "Chocolate Adventure (feat. Sample Artist)",
         albumartist="Other, Sample Artist",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         tracks=(
             remote_track(
                 "rt1", "Chocolate Adventure", artists=("Other", "Sample Artist")
@@ -1754,7 +1754,7 @@ def test_a_collaboration_release_nowhere_in_the_library_is_missing():
         "ra-1",
         "Pastel Pixel",
         albumartist="Other, Sample Artist",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         tracks=(
             remote_track("rt1", "Pastel Pixel", artists=("Other", "Sample Artist")),
         ),
@@ -1778,7 +1778,7 @@ def test_a_partly_held_release_is_additional_tracks():
     remote = remote_album(
         "ra-1",
         "Two Songs",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         albumartist="Artist, Somebody",
         tracks=(
             remote_track("rt1", "One"),
@@ -1805,7 +1805,7 @@ def test_without_a_trusted_library_the_same_release_stays_uncertain():
         "ra-1",
         "Pastel Pixel",
         albumartist="Other, Sample Artist",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         tracks=(remote_track("rt1", "Pastel Pixel"),),
     )
 
@@ -1982,7 +1982,7 @@ def test_recordings_found_only_through_the_library_are_an_edition_too():
         "ra-1",
         "A Single",
         albumartist="Artist, Other",
-        artist_ids=("a1", "a2"),
+        artist_ids=("remote-artist", "a2"),
         tracks=(remote_track("rt1", "A Song", artists=("Artist", "Other")),),
     )
 

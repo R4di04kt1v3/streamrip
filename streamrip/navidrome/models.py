@@ -187,6 +187,10 @@ class RemoteTrack:
     album_id: str
     title: str
     artists: tuple[str, ...] = ()
+    #: The service's own identifiers for the artists credited on this recording,
+    #: when it states them: Tidal and Spotify send artist objects with ids, Qobuz
+    #: sends credit strings and none. Empty means "not stated", never "nobody".
+    artist_ids: tuple[str, ...] = ()
     disc_number: int | None = None
     track_number: int | None = None
     #: Milliseconds, converted from whatever the service counts in.
@@ -376,6 +380,11 @@ class AlbumComparison:
     #: Whether the release's own tracks were read. False means they were not
     #: inspected: no per-track verdict, and no track listed as missing.
     tracks_inspected: bool = True
+    #: Whether the release really belongs to the artist whose catalog listed it:
+    #: `confirmed`, `conflicting` or `insufficient` (see `compare.association`).
+    #: A catalog's membership is the provider's statement; this is what the
+    #: release's own identifiers and credits say about it.
+    association: str = ""
 
     @property
     def missing_tracks(self) -> tuple[TrackComparison, ...]:

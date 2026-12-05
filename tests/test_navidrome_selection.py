@@ -365,6 +365,63 @@ def test_a_plan_keeps_each_track_with_its_release():
     assert plan["tracks"][0]["album_title"] == "Partly"
 
 
+def test_two_recordings_of_one_release_are_two_things_to_fetch():
+    """A partly-held release is chosen a recording at a time, and that is valid."""
+    plan = {
+        "schema_version": 1,
+        "selection_id": "20260101T000000Z-aaaaaa",
+        "scan_id": "20260101T000000Z-bbbbbb",
+        "source": "qobuz",
+        "provenance": {"origin": "scan report"},
+        "releases": [],
+        "tracks": [
+            {
+                "source": "qobuz",
+                "track_id": "t1",
+                "album_id": "al-1",
+                "state": "missing",
+            },
+            {
+                "source": "qobuz",
+                "track_id": "t2",
+                "album_id": "al-1",
+                "state": "missing",
+            },
+        ],
+        "totals": {"releases": 0, "tracks": 2},
+    }
+
+    assert selections.problems(plan) == []
+
+
+def test_the_same_recording_twice_is_still_listed_twice():
+    plan = {
+        "schema_version": 1,
+        "selection_id": "20260101T000000Z-aaaaaa",
+        "scan_id": "20260101T000000Z-bbbbbb",
+        "source": "qobuz",
+        "provenance": {"origin": "scan report"},
+        "releases": [],
+        "tracks": [
+            {
+                "source": "qobuz",
+                "track_id": "t1",
+                "album_id": "al-1",
+                "state": "missing",
+            },
+            {
+                "source": "qobuz",
+                "track_id": "t1",
+                "album_id": "al-1",
+                "state": "missing",
+            },
+        ],
+        "totals": {"releases": 0, "tracks": 2},
+    }
+
+    assert selections.problems(plan) == ["tracks t1 is listed twice"]
+
+
 def test_the_plan_id_looks_like_a_scan_id():
     chosen = selections.Selection(view=a_view(), created_at=1_700_000_000.0)
     assert selections.NAME.match(f"{chosen.plan()['selection_id']}.json")

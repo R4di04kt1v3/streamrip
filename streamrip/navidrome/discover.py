@@ -405,6 +405,9 @@ def _release(
     state = str(album.get("state") or "")
     album_id = str(album.get("id") or "")
     check = _check_facts(checks, source, "release", album_id, compared_at=compared_at)
+    # A release its own credits do not place with this artist is not offered,
+    # and neither are its recordings: the doubt is about all of it.
+    unverified = str(album.get("association") or "") == "conflicting"
     settled = state not in UNSETTLED
     tracks = list(album.get("tracks") or [])
     missing = {
@@ -418,6 +421,7 @@ def _release(
         if _track_state(track) in {"ambiguous", "unknown", "unavailable"}
     }
     eligible = bool(offer.eligible) if offer is not None else False
+    eligible = eligible and not unverified
     return {
         "id": album_id,
         "title": str(album.get("title") or ""),
@@ -425,6 +429,9 @@ def _release(
         "label": ALBUM_LABELS.get(
             state, state.replace("_", " ") if state else "unknown"
         ),
+        # The catalog's membership is the provider's; this is what the release
+        # itself said about it. Empty for a report written before it was read.
+        "association": str(album.get("association") or ""),
         "reason": _reason(album, offer),
         "year": _int(album.get("year")),
         "date": album.get("release_date"),
@@ -463,6 +470,7 @@ def _release(
                 runs=runs,
                 checks=checks,
                 compared_at=compared_at,
+                unverified=unverified,
             )
             for track in tracks
         ],
@@ -570,11 +578,14 @@ def _track(
     runs: dict | None = None,
     checks: dict | None = None,
     compared_at: str | None = None,
+    unverified: bool = False,
 ) -> dict:
     state = _track_state(track)
     track_id = str(track.get("id") or "")
     check = _check_facts(checks, source, "track", track_id, compared_at=compared_at)
-    eligible = state == "missing" and settled
+    # A recording of a release whose association is unverified inherits it: the
+    # recording is only as trustworthy as the release it was listed under.
+    eligible = state == "missing" and settled and not unverified
     return {
         "id": track_id,
         "title": track.get("title"),
@@ -590,7 +601,8 @@ def _track(
         # that may be fetched on its own. A recording of a release whose own
         # identity is unsettled inherits that doubt: it is shown, and refused.
         # A recording the last check refused is checked again before it is
-        # fetched, not hidden: see the release row above.
+        # fetched, not hidden: see the release row above. One whose release's
+        # association is unverified is not offered at all.
         "eligible": eligible,
         "ready": eligible and not _refused(check),
         "check": check,

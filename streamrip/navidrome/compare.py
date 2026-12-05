@@ -84,6 +84,15 @@ CONTENT_SHARE = 0.6
 SIMILAR_CANDIDATES = 5
 # Local recordings reported as the conflicting evidence of one ambiguity.
 MAX_CONFLICTS = 3
+#: The states that offer a release for download, and so the states a conflicting
+#: catalog association must turn into `uncertain_match`.
+_DOWNLOADABLE_STATES = frozenset(
+    {
+        AlbumState.MISSING_ALBUM,
+        AlbumState.PARTIAL_ALBUM,
+        AlbumState.ADDITIONAL_TRACKS,
+    }
+)
 
 # Release categories this policy knows. Any other word a service uses is kept
 # and reported as unknown rather than mapped to a category it may not be.
@@ -378,6 +387,255 @@ def _duration_gap(left: int | None, right: int | None) -> int | None:
     return abs(left - right)
 
 
+# -- is the release really this artist's? ------------------------------------
+#
+# A provider's artist catalog is a list of releases it associates with an
+# artist. Its membership is the provider's statement, and it is not always
+# supported by the release itself: one catalog held 46 releases, of which two
+# were credited — album artist and recordings alike — to somebody whose
+# identifier was not the artist's at all. That is neither a collaboration
+# (nothing on those releases credits the artist) nor an attribution this project
+# made (the list is passed through as it came), and calling such a release
+# "missing from the library" and downloading it invites a duplicate of something
+# nobody can identify from metadata alone.
+#
+# So the association is weighed on its own, before anything is compared:
+#
+#   1. the queried artist's identifier among the release's own → `confirmed`;
+#   2. no such identifier, but a recording credits the artist by name → also
+#      `confirmed`: a legitimate appearance is an association, featured or not;
+#   3. the release states its artists and none of them is the queried artist,
+#      by identifier or by any known name → `conflicting`;
+#   4. nothing usable to decide (no identifiers, or credits missing on either
+#      side) → `insufficient`: silence is not a contradiction, and a missing
+#      credit is never reported as a wrong association.
+#
+# Names are folded before they are compared, and every known alias counts as a
+# name of the artist; identifiers are compared first, and only the identifiers
+# the release itself states are used.
+
+#: The release is the artist's own: its album credits name them.
+CONFIRMED_ASSOCIATION = "confirmed"
+#: The release belongs to somebody else, and the artist takes part in it — a
+#: featured appearance, a track on a compilation, a joint release credited at
+#: recording level. Participation is an association; it is not ownership.
+PARTICIPATING_ASSOCIATION = "participating"
+#: The release's own metadata contradicts the catalog's association.
+CONFLICTING_ASSOCIATION = "conflicting"
+#: Not enough was stated to say either way.
+INSUFFICIENT_ASSOCIATION = "insufficient"
+
+ASSOCIATION_STATES = (
+    CONFIRMED_ASSOCIATION,
+    PARTICIPATING_ASSOCIATION,
+    CONFLICTING_ASSOCIATION,
+    INSUFFICIENT_ASSOCIATION,
+)
+
+
+@dataclass(slots=True, frozen=True)
+class Association:
+    """What a release's own metadata says about belonging to one artist."""
+
+    state: str
+    evidence: tuple[Evidence, ...] = ()
+
+    @property
+    def conflicting(self) -> bool:
+        return self.state == CONFLICTING_ASSOCIATION
+
+
+def association(
+    album: RemoteAlbum, *, artist_id: str, names: tuple[str, ...] = ()
+) -> Association:
+    """Whether this release involves that artist, on the release's own word.
+
+    `artist_id` is the provider's identifier for the artist whose catalog listed
+    it, and `names` are the names that artist goes by — its own, and any alias.
+
+    Two different facts are weighed, because they are two different facts:
+
+    * **Ownership** — whose release it is. Its album credits say so: the
+      identifiers on the release, then the album artist's name.
+    * **Participation** — whether the artist appears on it. Its recordings say
+      so: a recording whose own artists include the artist (by identifier
+      first, by credit when no identifier was stated) is an appearance, and an
+      appearance is a legitimate association.
+
+    An album artist is not an exhaustive list of everybody on the release, so a
+    release belonging to another artist is not evidence that this one does not
+    take part in it. What it does mean is that the association is
+    `participating` rather than `confirmed`: the release is not the artist's.
+
+    The order is what keeps a name from being mistaken for an identity. A
+    release that carries this artist's name on the **release** while its
+    identifier belongs to somebody else is the same-name case — two artists of
+    one name — and it is reported as conflicting before any recording is
+    weighed. A **recording** that credits the artist is participation, however
+    the release is credited, unless the recording states an identifier that
+    contradicts its own credit: that is the same-name case one level down, and
+    it is review rather than a verdict.
+
+    A contradiction is reported only when the release *states* something that
+    excludes the artist. Anything unstated — no identifiers, or credits missing
+    on a side — is `insufficient`, and never a contradiction.
+    """
+    known = {normalize.name_key(name) for name in names if name}
+    if artist_id and artist_id in album.artist_ids:
+        return Association(
+            CONFIRMED_ASSOCIATION,
+            (
+                Evidence(
+                    "artist",
+                    "strong",
+                    f"the release names this artist ({artist_id})",
+                ),
+            ),
+        )
+    if _credited_by(album, known):
+        if album.artist_ids:
+            # This artist's name on the release, another artist's identifier on
+            # it: two artists of one name, and the identifier is what decides.
+            return Association(
+                CONFLICTING_ASSOCIATION,
+                (
+                    Evidence(
+                        "artist",
+                        "conflicting",
+                        "the release carries this artist's name and another "
+                        f"artist's identifier ({', '.join(album.artist_ids)})",
+                    ),
+                ),
+            )
+        return Association(
+            CONFIRMED_ASSOCIATION,
+            (
+                Evidence(
+                    "artist",
+                    "supporting",
+                    "the release credits this artist by name (no identifier was "
+                    "stated)",
+                ),
+            ),
+        )
+
+    participation = _participation(album, artist_id, known)
+    if participation.state in {PARTICIPATING_ASSOCIATION, CONFLICTING_ASSOCIATION}:
+        return participation
+
+    if album.artist_ids:
+        # Whose release it is was stated, and it is somebody else's; whether the
+        # artist takes part was weighed and did not say so either.
+        return Association(
+            CONFLICTING_ASSOCIATION,
+            (
+                Evidence(
+                    "artist",
+                    "conflicting",
+                    "the service lists it under this artist, and the release's "
+                    f"own identifier is another artist's ({', '.join(album.artist_ids)})",
+                ),
+            ),
+        )
+    if album.albumartist and any(track.artists for track in album.tracks):
+        # Names only, but both sides spoke and neither names this artist.
+        return Association(
+            CONFLICTING_ASSOCIATION,
+            (
+                Evidence(
+                    "artist",
+                    "conflicting",
+                    "the service lists it under this artist, and the release "
+                    f"credits {album.albumartist!r} by name (no identifier was "
+                    "stated on either side)",
+                ),
+            ),
+        )
+    return Association(
+        INSUFFICIENT_ASSOCIATION,
+        (
+            Evidence(
+                "artist",
+                "supporting",
+                "the release states neither an identifier nor a credit this "
+                "comparison can weigh",
+            ),
+        ),
+    )
+
+
+def _participation(album: RemoteAlbum, artist_id: str, known: set[str]) -> Association:
+    """Whether any recording on the release credits the artist.
+
+    A recording's own identifiers settle it when the service states them; its
+    credits do when they do not. A recording that names the artist while its own
+    identifier names somebody else is a contradiction worth review, and one that
+    names nobody is no evidence either way.
+    """
+    for track in album.tracks:
+        if artist_id and artist_id in track.artist_ids:
+            return Association(
+                PARTICIPATING_ASSOCIATION,
+                (
+                    Evidence(
+                        "artist",
+                        "strong",
+                        "a recording of the release names this artist "
+                        f"({artist_id}), though the release is another's",
+                    ),
+                ),
+            )
+        named = bool(known) and any(
+            normalize.name_key(name) in known for name in track.artists
+        )
+        if not named:
+            continue
+        if artist_id and track.artist_ids and artist_id not in track.artist_ids:
+            return Association(
+                CONFLICTING_ASSOCIATION,
+                (
+                    Evidence(
+                        "artist",
+                        "conflicting",
+                        "a recording of the release carries this artist's name "
+                        "and another artist's identifier "
+                        f"({', '.join(track.artist_ids)}), so its identity is "
+                        "not settled",
+                    ),
+                ),
+            )
+        return Association(
+            PARTICIPATING_ASSOCIATION,
+            (
+                Evidence(
+                    "artist",
+                    "supporting",
+                    "a recording of the release credits this artist, though the "
+                    "release is another's",
+                ),
+            ),
+        )
+    return Association(INSUFFICIENT_ASSOCIATION)
+
+
+def _credited_by(album: RemoteAlbum, known: set[str]) -> bool:
+    """Whether the release's own album credit names the artist."""
+    if not known or not album.albumartist:
+        return False
+    return normalize.name_key(album.albumartist) in known
+
+
+def _credited_on_a_track(album: RemoteAlbum, known: set[str]) -> bool:
+    """Whether any recording credits the artist: a featured appearance counts."""
+    if not known:
+        return False
+    return any(
+        normalize.name_key(name) in known
+        for track in album.tracks
+        for name in track.artists
+    )
+
+
 # -- artist identity -------------------------------------------------------
 
 
@@ -482,6 +740,15 @@ def compare_artist(
             library=library,
             library_index=library_index,
         )
+        comparison = _with_association(
+            comparison,
+            association(
+                remote_album,
+                artist_id=catalog.artist.id,
+                names=artist_names,
+            ),
+            artist_names,
+        )
         if comparison.local is not None:
             earlier = seen_local.get(comparison.local.id)
             if earlier is not None:
@@ -525,6 +792,63 @@ def compare_artist(
         library_coverage=library_coverage,
         absence_basis=absence_basis,
         filtered=filtered,
+    )
+
+
+def _with_association(
+    comparison: AlbumComparison,
+    found: Association,
+    artist_names: tuple[str, ...] = (),
+) -> AlbumComparison:
+    """One comparison, with what the release says about belonging to the artist.
+
+    The catalog's membership is not revised: the release stays in the report, its
+    own metadata is untouched, and a verdict that rests on recordings the
+    library really has is kept. What changes is a release that would otherwise be
+    *missing* — and so be offered for download — while its own credits say it is
+    somebody else's. That becomes `uncertain_match`, with the contradiction in
+    its reasons and its evidence, and it is never downloadable.
+    """
+    recorded = replace(comparison, association=found.state)
+    if found.state == PARTICIPATING_ASSOCIATION:
+        # The release is somebody else's and the artist takes part in it: a
+        # legitimate association, and not ownership. Said, so that a release
+        # credited to another artist is not mistaken for theirs.
+        return replace(
+            recorded,
+            reasons=(
+                (
+                    "the release belongs to another artist, and its recordings "
+                    "credit this one"
+                ),
+                *comparison.reasons,
+            ),
+            evidence=(*found.evidence, *comparison.evidence),
+        )
+    if not found.conflicting:
+        return recorded
+    artist = artist_names[0] if artist_names else "this artist"
+    note = (
+        f"the service lists it under {artist}, and the release's own credits do "
+        "not: the association is unverified"
+    )
+    if comparison.state in _DOWNLOADABLE_STATES:
+        return replace(
+            recorded,
+            state=AlbumState.UNCERTAIN_MATCH,
+            # The association is the reason the verdict changed, so it is the
+            # reason a reader meets first; what the library looked like is kept
+            # after it, because it is still true.
+            reasons=(note, *comparison.reasons),
+            evidence=(*found.evidence, *comparison.evidence),
+        )
+    # They are already here, the service cannot supply it, or its identity was
+    # never settled: the verdict stands, and the contradiction is recorded
+    # beside it rather than over it.
+    return replace(
+        recorded,
+        reasons=(*comparison.reasons, note),
+        evidence=(*comparison.evidence, *found.evidence),
     )
 
 
