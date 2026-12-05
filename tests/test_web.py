@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import click
 import pytest
 import requests
 from playlist_support import ISRC_A, FakeProvider, FakeServices, track
@@ -29,7 +30,14 @@ from streamrip.sync.csvio import parse_csv
 from streamrip.sync.errors import ApiError
 from streamrip.sync.models import Track
 from streamrip.verify import Result as Verified
-from streamrip.web import _secret_key, create_app, serve
+from streamrip.web import (
+    TRUSTED_HOSTS,
+    TRUSTED_HOSTS_ENV,
+    _secret_key,
+    create_app,
+    serve,
+    trusted_hosts,
+)
 from streamrip.web import runner as runner_module
 from streamrip.web.jobs import Job, JobManager
 from streamrip.web.runner import Result, Runner
@@ -221,10 +229,83 @@ def test_only_our_own_host_names_are_answered(client):
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
 
 
+def test_the_host_names_are_the_loopback_ones_unless_configured(monkeypatch):
+    monkeypatch.delenv(TRUSTED_HOSTS_ENV, raising=False)
+    assert trusted_hosts() == list(TRUSTED_HOSTS)
+    monkeypatch.setenv(TRUSTED_HOSTS_ENV, "   ")  # set, and empty
+    assert trusted_hosts() == list(TRUSTED_HOSTS)
+
+
+def test_configured_host_names_are_added_after_the_loopback_ones(monkeypatch):
+    monkeypatch.setenv(
+        TRUSTED_HOSTS_ENV,
+        " music.example.test , other.example.test,,music.example.test, ",
+    )
+    hosts = trusted_hosts()
+
+    assert hosts[: len(TRUSTED_HOSTS)] == list(TRUSTED_HOSTS)  # never replaced
+    assert hosts[len(TRUSTED_HOSTS) :] == ["music.example.test", "other.example.test"]
+
+
+def test_a_configured_host_name_is_answered_and_the_others_are_not(
+    services, runner, monkeypatch
+):
+    monkeypatch.setenv(TRUSTED_HOSTS_ENV, "music.example.test")
+    configured = create_app(
+        services.config, services=services, runner=runner, secret_key="test-secret"
+    ).test_client()
+
+    assert (
+        configured.get("/", headers={"Host": "music.example.test"}).status_code == 200
+    )
+    assert (
+        configured.get("/", headers={"Host": "music.example.test:8899"}).status_code
+        == 200
+    )
+    assert (
+        configured.get("/", headers={"Host": "other.example.test"}).status_code == 400
+    )
+    assert configured.get("/", headers={"Host": "evil.example"}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        "*.example.test",  # a wildcard would trust every name under it
+        ".example.test",  # ditto, in werkzeug's own suffix form
+        "https://example.test",  # a URL, with its scheme
+        "example.test:8899",  # a port belongs to the address, not the name
+        "example.test/path",
+        "exa mple.test",
+        "-example.test",
+        "example..test",
+        "[::1]:8899",
+        ",".join(["example.test"] * 2) + ";",
+    ],
+)
+def test_an_invalid_trusted_host_name_is_refused(configured, monkeypatch):
+    monkeypatch.setenv(TRUSTED_HOSTS_ENV, configured)
+
+    with pytest.raises(click.ClickException, match=TRUSTED_HOSTS_ENV):
+        trusted_hosts()
+
+
+def test_a_mistyped_allow_list_stops_the_server_from_starting(
+    services, runner, monkeypatch
+):
+    """Louder than a 400 in a proxy log, which is where it would end up."""
+    monkeypatch.setenv(TRUSTED_HOSTS_ENV, "https://music.example.test")
+
+    with pytest.raises(click.ClickException, match=TRUSTED_HOSTS_ENV):
+        create_app(services.config, services=services, runner=runner)
+
+
 @pytest.mark.parametrize(
     ("headers", "status"),
     [
         ({}, 200),  # no browser headers: curl or a script
+        ({"Sec-Fetch-Site": "same-origin"}, 200),  # the page's own POST
+        ({"Origin": "http://localhost"}, 200),  # browsers before Sec-Fetch-Site
         ({"Sec-Fetch-Site": "cross-site"}, 403),
         ({"Sec-Fetch-Site": "same-site"}, 403),  # another port on this machine
         ({"Origin": "https://evil.example"}, 403),

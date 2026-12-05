@@ -1,12 +1,13 @@
 """`streamrip web`: downloads, search, the playlist tools and every login, in
 a browser on this computer.
 
-Its security: only loopback names are answered (no DNS rebinding), changes
-from another website are refused (no CSRF), and the pages run only their own
-scripts.
+Its security: only the names it is configured for are answered — loopback names,
+plus what `STREAMRIP_TRUSTED_HOSTS` adds, so no DNS rebinding — changes from
+another website are refused (no CSRF), and the pages run only their own scripts.
 """
 
 import contextlib
+import ipaddress
 import os
 import secrets
 from urllib.parse import urlsplit
@@ -63,6 +64,77 @@ CONTENT_SECURITY_POLICY = (
     "default-src 'self'; img-src 'self' https:; object-src 'none'; base-uri 'none'; "
     "form-action 'self'; frame-ancestors 'none'"
 )
+
+#: The host names answered without configuration: this computer, under the names
+#: a browser on it uses.
+TRUSTED_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+#: Comma-separated further host names, for a deployment reached by name.
+TRUSTED_HOSTS_ENV = "STREAMRIP_TRUSTED_HOSTS"
+
+
+def trusted_hosts() -> list[str]:
+    """The host names this server answers: the loopback ones, then configured ones.
+
+    A reverse proxy forwards the browser's own `Host`, which the DNS-rebinding
+    check refuses unless the name is listed. `STREAMRIP_TRUSTED_HOSTS` lists
+    further names, comma-separated; what it holds is **added** to the loopback
+    names, never replaces them, so a deployment cannot widen the check into
+    answering every name.
+
+    Only a bare host name is accepted, in the ASCII form a `Host` header carries:
+    no scheme, path or port, no wildcard and no leading dot — a suffix rule would
+    trust every name under it. A name that is not one host name is refused when
+    the server starts, rather than ignored: a mistyped allow-list is otherwise an
+    outage to find in a proxy's log.
+    """
+    hosts = list(TRUSTED_HOSTS)
+    for item in os.environ.get(TRUSTED_HOSTS_ENV, "").split(","):
+        if (name := _host_name(item)) and name not in hosts:
+            hosts.append(name)
+    return hosts
+
+
+def _host_name(item: str) -> str | None:
+    """One configured host name, normalised as a `Host` header carries it.
+
+    None for an empty item — a trailing comma or a list spread over lines should
+    not be refused for its punctuation.
+    """
+
+    def refused() -> click.ClickException:
+        return click.ClickException(
+            f"{TRUSTED_HOSTS_ENV}: {item.strip()!r} is not a host name. Give the "
+            "names the browser uses, comma-separated, without a scheme, a port, "
+            "a path or a wildcard."
+        )
+
+    name = item.strip().lower()
+    if not name:
+        return None
+    if name.startswith("["):  # an IPv6 literal, which a Host header brackets
+        if not name.endswith("]"):
+            raise refused()
+        try:
+            ipaddress.IPv6Address(name[1:-1])
+        except ValueError:
+            raise refused() from None
+        return name
+    if any(bad in name for bad in "*:/@?#") or name.startswith("."):
+        raise refused()
+    try:
+        ascii_name = name.encode("idna").decode("ascii")
+    except UnicodeError:  # a name idna cannot carry cannot reach us either
+        raise refused() from None
+    if len(ascii_name) > 253 or not all(
+        label
+        and len(label) <= 63
+        and label[0] != "-"
+        and label[-1] != "-"
+        and all(character.isalnum() or character == "-" for character in label)
+        for label in ascii_name.split(".")
+    ):
+        raise refused()
+    return ascii_name
 
 
 def _secret_key() -> str:
@@ -144,9 +216,9 @@ def create_app(
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=secret_key or _secret_key(),
-        # Only answer to our own address, so a page on another site cannot
-        # reach us under its own name (DNS rebinding).
-        TRUSTED_HOSTS=["127.0.0.1", "localhost", "[::1]"],
+        # Only answer to the names this server is for, so a page on another site
+        # cannot reach us under its own name (DNS rebinding).
+        TRUSTED_HOSTS=trusted_hosts(),
         # Lax still sends the cookie on the redirect back from a login.
         SESSION_COOKIE_SAMESITE="Lax",
         MAX_CONTENT_LENGTH=5 * 1024 * 1024,  # a CSV of thousands of tracks is far less

@@ -38,9 +38,12 @@ for another port and `--no-browser` to keep the browser closed.
 ## It's for you alone
 
 The page has no password. That's why it only answers to `127.0.0.1` and
-`localhost` (so another site can't reach it under a different name), refuses
-changes started by other websites and only runs its own scripts. Never make it
-reachable from a network.
+`localhost` by default — so another site can't reach it under a different name —
+refuses changes started by other websites and only runs its own scripts. A name
+it should answer to as well, as a reverse proxy on the same host would present
+it, goes in `STREAMRIP_TRUSTED_HOSTS` (see
+[packaging.md](packaging.md#behind-a-reverse-proxy-with-authentication)). Never
+make it reachable from a network without authentication in front of it.
 
 ## In a container
 

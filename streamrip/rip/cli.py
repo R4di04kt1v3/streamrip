@@ -1222,8 +1222,8 @@ def web(ctx, port, host, no_browser, background, follow_log, stop_it):
     A page on this computer with what the commands do: download links, search
     and pick, download a CSV list, move and download playlists, and log in to
     every service. What it does shows in the terminal too, or with --log. It
-    has no password: it only answers to 127.0.0.1 and localhost, and must not
-    be reachable from a network.
+    has no password: it answers to 127.0.0.1, localhost and whatever
+    STREAMRIP_TRUSTED_HOSTS adds, and must not be reachable from a network.
     """
     if stop_it:
         console.print(

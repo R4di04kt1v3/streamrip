@@ -20,7 +20,8 @@ Three rules it keeps, which the pages spell out where they matter:
   so a page can be reloaded, followed from another tab, and cancelled.
 
 Security: this blueprint adds no authentication, because the interface has none
-of its own — it answers only to loopback names and refuses changes started by
+of its own — it answers only to the names it is configured for (loopback names,
+plus what `STREAMRIP_TRUSTED_HOSTS` lists) and refuses changes started by
 another site (`streamrip/web/__init__.py`). What it adds is narrow: every
 change is a POST, every identifier is checked by the module that reads it, every
 confirmation of a download is a token this process issued after showing what it

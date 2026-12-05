@@ -176,6 +176,10 @@ that is set. See navidrome.md, "Where files may go".
   file names (`STREAMRIP_NAVIDROME_PASSWORD` by default).
 - `STREAMRIP_NO_UPDATE_CHECK=1` turns the update check off; so does
   `no_update_check = true` under `[cli]`.
+- `STREAMRIP_TRUSTED_HOSTS=name.example,other.example` lets `streamrip web`
+  answer to further host names besides its loopback ones. It is a list of bare
+  names, and it is described under
+  [Behind a reverse proxy](#behind-a-reverse-proxy-with-authentication).
 
 ### Document schemas
 
@@ -463,6 +467,20 @@ provider logins (`state.toml`), the download databases and the Navidrome
 credentials file, so treat the archive as a secret: keep it `0600`, off any
 shared volume, and delete it when it is no longer needed.
 
+### Removing it
+
+`pipx` knows the installation by its suffixed name, so that is what to remove:
+
+```console
+$ pipx uninstall streamrip-navidrome
+```
+
+That deletes the virtual environment and the `streamrip-navidrome` command, and
+nothing else: `~/.config/streamrip-navidrome/` — configuration, logins, download
+history, cache, reports, plans and execution records — is left where it is, as is
+an original streamrip installation beside it. Remove that directory yourself if
+you mean to discard the state too; it contains credentials.
+
 ### Behind a reverse proxy, with authentication
 
 The interface refuses any `Host` it does not recognise (DNS-rebinding
@@ -472,11 +490,10 @@ protection). Both are deliberate and must not be weakened globally.
 
 What a deployment behind Caddy and Authentik needs:
 
-1. **A reverse proxy on the same host**, forwarding to `127.0.0.1:8899`, with
-   `Host` preserved as a trusted name — `header_up Host 127.0.0.1:8899` in Caddy,
-   or the site served as `localhost`. A public hostname reaches the app only if
-   it is added to `TRUSTED_HOSTS`; that is a code change this fork has not made,
-   because it is a per-deployment decision.
+1. **A reverse proxy on the same host**, forwarding to `127.0.0.1:8899`. Either
+   forward a name the app already answers to — `header_up Host 127.0.0.1:8899` in
+   Caddy, or serve the site as `localhost` — or list the public name in
+   `STREAMRIP_TRUSTED_HOSTS`, which the proxy then forwards unchanged (below).
 2. **Authentication in front of it** (Authentik's forward-auth or its Caddy
    integration). Nothing in the app checks a user; the proxy must.
 3. **`X-Forwarded-*` are not trusted.** The app builds no absolute URLs from
@@ -488,6 +505,47 @@ What a deployment behind Caddy and Authentik needs:
 
 Do not expose the development server directly: it prints a warning saying as
 much, and it is right.
+
+### Trusting a host name
+
+The names the app answers to are its loopback ones — `127.0.0.1`, `localhost`,
+`[::1]` — plus whatever `STREAMRIP_TRUSTED_HOSTS` lists, comma-separated:
+
+```console
+$ STREAMRIP_TRUSTED_HOSTS=streamrip.example.com streamrip-navidrome web --port 8899
+```
+
+- The configured names are **added** to the loopback ones; nothing replaces them,
+  and DNS-rebinding protection stays on — a name that is not listed is still
+  refused, whatever its `Host` header says.
+- Whitespace around each name is ignored and duplicates are dropped, so
+  `streamrip.example.com, streamrip.example.com` is one name. A trailing comma is
+  fine.
+- Only bare host names are accepted. A URL (`https://…`), a port
+  (`host:8899`), a path (`host/`), a wildcard (`*.example.com`) or a leading dot
+  (`.example.com`, which would trust every name under it) is refused when the
+  server starts, with a message naming the variable — a mistyped allow-list is
+  an outage to find in a proxy's log otherwise. An internationalised name is
+  written as it is and compared in its ASCII form.
+- Cross-origin (CSRF) protection is unaffected: a change still has to come from
+  the page itself, and `X-Forwarded-*` headers are still not trusted.
+- The listening address is unchanged: `--host` still defaults to `127.0.0.1`.
+
+In a service, list it once — a drop-in keeps the unit file itself generic:
+
+```ini
+# /etc/systemd/system/streamrip-navidrome.service.d/trusted-hosts.conf
+[Service]
+Environment=STREAMRIP_TRUSTED_HOSTS=streamrip.example.com
+```
+
+```console
+$ sudo systemctl daemon-reload
+$ sudo systemctl restart streamrip-navidrome.service
+```
+
+Read it back with `systemctl show streamrip-navidrome.service -p Environment`.
+Removing the drop-in and restarting restores the loopback-only behaviour.
 
 ## Continuous integration, for later
 
