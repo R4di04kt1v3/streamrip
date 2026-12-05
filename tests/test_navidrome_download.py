@@ -544,7 +544,12 @@ async def test_a_conflicting_code_is_uncertain_rather_than_present_or_missing():
     )
 
     assert prepared.checks[0].state == dl.UNCERTAIN
-    assert "different code" in prepared.checks[0].detail
+    # This report holds a code and a title but no credits and no length, so the
+    # refusal says what was short rather than claiming a conflict of codes it
+    # could not have weighed.
+    assert prepared.checks[0].cause == "insufficient_metadata"
+    assert "titles" in prepared.checks[0].detail
+    assert "different code" not in prepared.checks[0].detail
 
 
 async def test_one_local_recording_is_not_two_remote_ones():

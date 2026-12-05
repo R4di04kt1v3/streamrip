@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { NvPreview, NvSelection } from "./navidrome";
-  import { plural, tone, when } from "./navidrome";
+  import { cause as causeWords, plural, tone, when } from "./navidrome";
+  import NavidromeConflicts from "./NavidromeConflicts.svelte";
   import Badge from "./ui/Badge.svelte";
 
   // The one confirmation a download gets.
@@ -45,12 +46,17 @@
     if (tracks) parts.push(plural(tracks, "track"));
     return parts.join(" and ");
   };
-  const what = $derived(counted(ready) || "nothing that can be downloaded");
+  // What the run would fetch, or the plain truth that it would fetch nothing:
+  // "Download nothing that can be downloaded" was the heading over an empty
+  // confirmation, and a confirmation with nothing to confirm has no Download
+  // button — only the reasons, and a way to close them.
+  const what = $derived(counted(ready));
+  const heading = $derived(what ? `Download ${what}` : "No tracks eligible for download");
 </script>
 
 <div class="fixed inset-0 z-30 overflow-auto bg-page/80 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Confirm the download">
   <div class="card mx-auto mt-8 max-w-2xl">
-    <h2 class="text-lg font-semibold">Download {what}</h2>
+    <h2 class="text-lg font-semibold">{heading}</h2>
     <p class="mt-1 text-sm text-muted">
       Checked against your library and {preview.source} just now.
       {#if preview.inventory.releases}
@@ -107,6 +113,12 @@
               <span class="font-medium">{target.album_title || target.title || target.id}</span>
               <Badge tone={tone(target.state)} text={target.state} />
               <span class="text-muted">{target.detail}</span>
+              {#if target.cause}
+                <span class="text-muted">— {causeWords(target.cause)}</span>
+              {/if}
+              {#if target.conflicts.length}
+                <NavidromeConflicts conflicts={target.conflicts} />
+              {/if}
             </li>
           {/each}
         </ul>
@@ -144,15 +156,23 @@
     {#if error}<p class="mt-3 text-sm text-error">{error}</p>{/if}
 
     <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
-      <button type="button" class="btn" onclick={oncancel} disabled={busy}>Cancel</button>
-      <button
-        type="button"
-        class="btn btn-primary"
-        disabled={busy || !token || !ready.length}
-        onclick={onconfirm}
-      >
-        {busy ? "Downloading…" : `Download ${what}`}
-      </button>
+      {#if ready.length}
+        <button type="button" class="btn" onclick={oncancel} disabled={busy}>Cancel</button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          disabled={busy || !token}
+          onclick={onconfirm}
+        >
+          {busy ? "Downloading…" : `Download ${what}`}
+        </button>
+      {:else}
+        <!-- Nothing to confirm: the refusals are the answer, and closing them
+             is all that is left to do. -->
+        <button type="button" class="btn btn-primary" onclick={oncancel} disabled={busy}>
+          Close
+        </button>
+      {/if}
     </div>
     <p class="mt-2 text-right text-xs text-muted">
       Nothing is fetched until you confirm; the check itself read no audio.

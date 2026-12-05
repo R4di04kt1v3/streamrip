@@ -62,6 +62,42 @@ export interface NvDownload {
   failed?: boolean;
 }
 
+/** One local recording that stops a confirmation, and the remote one it meets. */
+export interface NvConflict {
+  // The local recording, as the library has it.
+  id: string;
+  title: string | null;
+  artists: string[];
+  album_id: string;
+  isrc: string[];
+  duration_ms: number | null;
+  // The recording of the release that was being looked up.
+  remote_id?: string;
+  remote_title?: string | null;
+  remote_isrc?: string | null;
+  remote_duration_ms?: number | null;
+  remote_artists?: string[];
+}
+
+/**
+ * What the last check of a selection found about one target: the library read
+ * again, the service asked again. Empty when it has never been checked. It does
+ * not replace the comparison's verdict — it is the newer of the two, shown
+ * beside it, and it decides whether the target may still be offered.
+ */
+export interface NvCheck {
+  state: string;
+  label: string;
+  detail: string;
+  checked_at?: string | null;
+  selection_id?: string | null;
+  /** What was actually missing, when a refusal rests on short evidence. */
+  cause?: string;
+  /** A refusal that came from a failed request, not from the library. */
+  transient?: boolean;
+  conflicts: NvConflict[];
+}
+
 export interface NvTrack {
   id: string;
   title: string | null;
@@ -76,6 +112,10 @@ export interface NvTrack {
   eligible: boolean;
   evidence: { kind: string; weight: string; detail: string }[];
   download: NvDownload;
+  check: NvCheck;
+  needs_review: boolean;
+  /** Whether a download may be offered: the choice, and no refusal against it. */
+  ready: boolean;
 }
 
 export interface NvRelease {
@@ -105,6 +145,10 @@ export interface NvRelease {
   tracks: NvTrack[];
   short: boolean;
   download: NvDownload;
+  check: NvCheck;
+  needs_review: boolean;
+  /** Whether a download may be offered: the choice, and no refusal against it. */
+  ready: boolean;
 }
 
 export interface NvProposal {
@@ -161,6 +205,11 @@ export interface NvTarget {
   detail: string;
   present: string[];
   missing: string[];
+  // What a refusal rests on, when it rests on a local recording.
+  conflicts: NvConflict[];
+  // Why it was refused, and whether that was a failed request.
+  cause: string;
+  transient: boolean;
   deferred: boolean;
   history: { state: string; downloaded?: number; tracks?: number };
 }
@@ -268,6 +317,20 @@ export const TONES: Record<string, "ok" | "free" | "warn" | "error" | "plain"> =
   downloaded: "ok",
   not_attempted: "plain",
 };
+
+// What a refusal could not be settled on, in words: the evidence that was
+// short, never a claim about the recordings that the check could not make.
+export const CAUSES: Record<string, string> = {
+  isrc_conflict: "the codes disagree",
+  code_missing: "no code on the release's side",
+  credits_missing: "no artist credits on the release's side",
+  duration_missing: "no lengths on the release's side",
+  insufficient_metadata: "titles only",
+  provider_failed: "the service could not be asked",
+};
+
+/** A cause's words, or nothing if it has none. */
+export const cause = (value: string | null | undefined) => (value ? (CAUSES[value] ?? value) : "");
 
 /** A state's badge tone, defaulting to neutral. */
 export const tone = (state: string) => TONES[state] ?? "plain";

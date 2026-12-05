@@ -427,6 +427,83 @@ def test_the_discography_of_an_artist_comes_from_the_stored_comparison(client, h
     assert found["proposal"]["totals"]["tracks"] == 0
 
 
+def test_the_discography_shows_what_the_last_check_found_beside_it(client, home):
+    """The newer word on a target, without a comparison, a scan or a request.
+
+    The report said this release was missing; a check of a selection has since
+    found a recording of it in the library under another code. The answer keeps
+    both facts and stops offering the release, and the refusal carries the
+    recording, its release, both codes and both lengths.
+    """
+    a_report(home)
+    conflict = {
+        "id": "local-t1",
+        "title": "Kept",
+        "artists": ["Sample Artist"],
+        "album_id": "lib-1",
+        "isrc": ["JPZZ02100002"],
+        "duration_ms": 200_000,
+        "remote_id": "rt-1",
+        "remote_title": "Gone",
+        "remote_isrc": "JPZZ02100001",
+        "remote_duration_ms": 200_000,
+        "remote_artists": ["Sample Artist"],
+    }
+    dl.write_check(
+        home / "config",
+        {
+            "schema_version": dl.SCHEMA_VERSION,
+            "selection_id": "20260301T000000Z-cccccc",
+            "scan_id": SCAN,
+            "source": "qobuz",
+            "checked_at": "2026-03-01T00:00:00Z",
+            "provider_checked": True,
+            "destination": "/tmp/music",
+            "quality": {"source": "qobuz", "level": 3},
+            "inventory": {"releases": 1, "tracks": 1, "verified": True},
+            "totals": {"targets": 1, "executable": 0, "refused": 1, "run": 0},
+            "counts": {"uncertain": 1},
+            "targets": [
+                {
+                    "kind": "release",
+                    "source": "qobuz",
+                    "id": "al-1",
+                    "album_id": "al-1",
+                    "title": "Missing",
+                    "state": dl.UNCERTAIN,
+                    "detail": "a recording of it is in the library under a different code",
+                    "conflicts": [conflict],
+                }
+            ],
+            "notes": [],
+        },
+    )
+
+    found = client.get("/navidrome/api/artist?source=qobuz&id=1234567").get_json()
+    release = next(item for item in found["releases"] if item["id"] == "al-1")
+
+    assert release["state"] == "missing_album"  # the comparison's own verdict
+    assert release["label"] == "Missing"
+    assert release["needs_review"] is True
+    assert release["eligible"] is True  # the choice is the comparison's
+    assert release["ready"] is False  # the check is why it is not offered
+    assert release["check"]["label"] == "Needs review"
+    assert release["check"]["cause"] == ""
+    assert release["check"]["checked_at"] == "2026-03-01T00:00:00Z"
+    assert release["check"]["conflicts"][0]["remote_isrc"] == "JPZZ02100001"
+    assert release["check"]["conflicts"][0]["album_id"] == "lib-1"
+
+
+def test_a_release_never_checked_is_offered_as_the_comparison_found_it(client, home):
+    a_report(home)
+
+    found = client.get("/navidrome/api/artist?source=qobuz&id=1234567").get_json()
+    release = next(item for item in found["releases"] if item["id"] == "al-1")
+
+    assert release["check"] == {}
+    assert release["ready"] is True
+
+
 def test_the_librarys_own_id_finds_the_same_comparison(client, home):
     a_report(home)
 

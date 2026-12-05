@@ -220,6 +220,11 @@ def _track(track) -> dict:
         "disc_number": track.remote.disc_number,
         "track_number": track.remote.track_number,
         "isrc": track.remote.isrc,
+        # The service's own credit for this recording. Later checks weigh it:
+        # a same-title recording in the library is only a conflict when the
+        # credits agree, and a report that dropped them made every later check
+        # guess about a fact the comparison already had.
+        "artists": list(track.remote.artists),
         "duration_ms": track.remote.duration_ms,
         "available": track.remote.available,
         "duration_delta_ms": track.duration_delta_ms,

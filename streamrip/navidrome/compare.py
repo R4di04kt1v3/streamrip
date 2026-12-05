@@ -82,6 +82,8 @@ TITLE_SUPPORT = 0.85
 CONTENT_SHARE = 0.6
 # Local releases compared against a remote title that is not equal but similar.
 SIMILAR_CANDIDATES = 5
+# Local recordings reported as the conflicting evidence of one ambiguity.
+MAX_CONFLICTS = 3
 
 # Release categories this policy knows. Any other word a service uses is kept
 # and reported as unknown rather than mapped to a category it may not be.
@@ -187,6 +189,24 @@ class GlobalMatch:
     state: TrackState
     track: TrackRecord | None = None
     evidence: tuple[Evidence, ...] = ()
+    #: The local recordings that stop a confirmation: same title, another code.
+    #: Kept so a caller can say *which* recording conflicts, and on what facts,
+    #: instead of leaving an ambiguity as a sentence with nothing behind it.
+    conflicts: tuple[TrackRecord, ...] = ()
+
+
+def recording_facts(track: TrackRecord) -> dict:
+    """One local recording, as the facts a conflict is made of."""
+    return {
+        "id": track.id,
+        "title": track.title,
+        "artists": list(track.artists),
+        "album_id": track.album_id,
+        "isrc": list(track.isrc),
+        "duration_ms": track.duration_ms,
+        "track_number": track.track_number,
+        "disc_number": track.disc_number,
+    }
 
 
 @dataclass(slots=True)
@@ -345,6 +365,9 @@ class LibraryIndex:
                         f"{conflicting[0].id}",
                     ),
                 ),
+                # Bounded on purpose: a title shared by a hundred recordings is
+                # one ambiguity, not a hundred lines of it.
+                tuple(conflicting[:MAX_CONFLICTS]),
             )
         return GlobalMatch(TrackState.MISSING)
 

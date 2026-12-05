@@ -1181,6 +1181,81 @@ What it covers, exactly:
   refusal that says why. The CLI exits non-zero; the web job records the
   refusal.
 
+### One recording, one rule: what a check weighs
+
+A comparison and the check that precedes a download weigh the same evidence, and
+they must, because they answer the same question about the same recording. The
+check used to look a recording up by its title and its code alone: every
+same-titled recording in the library then became a conflict, whatever its artist
+and whatever its length, and a release the comparison had established as absent
+was refused as *"in the library under a different code"*. A 2003 song called the
+same thing, by a band nobody had confused with anyone, was enough.
+
+`ReportedTrack` now carries the recording's credits and its length beside its
+title and code — from the report (which records all four, and older reports are
+read as saying nothing about the two they never kept) and from the service read
+the check makes anyway. `_presence` hands all of it to `LibraryIndex.look`, the
+function the comparison uses, so the two cannot drift apart again: same title,
+same artist, same length and another code is a conflict; another artist, or a
+length no rounding explains, is another recording.
+
+What a conflict is made of is kept: `look` returns the local recordings that
+stopped a confirmation, and the check carries them into the preview as
+`conflicts` — the recording's id and title, its artists, its release, its code
+and its length, beside the release's own. That is what the page and the
+confirmation show, and it is what a refusal is judged on.
+
+A refusal also says *why* in one word, and the word is taken from the evidence
+that was actually short: `isrc_conflict` (the credits and the lengths agree, the
+codes do not), `credits_missing` or `duration_missing` (one side never sent
+them), `insufficient_metadata` (nothing but titles), `provider_failed` (the
+service could not be asked). A conflict of codes is not the same sentence as a
+title nobody could check, and the check no longer says one when it means the
+other.
+
+Fresh revalidation is unchanged and still the point: a recording the library
+*gained* since the comparison is `already_present`, a release whose contents
+changed under the selection is refused, an unread or unverified library confirms
+nothing, and a recording that cannot be told apart from one the library holds
+stays ineligible.
+
+### What a check leaves behind
+
+`navidrome/checks/<selection_id>.json` holds the last check of each selection:
+one file per selection, replaced on every check, written by the page and by the
+terminal alike. It is what Discover reads beside the comparison — the newer of
+the two facts, never a revision of it. A target the check refused is shown as
+*Needs review* (`uncertain`), or as *In your library now* (`already_present`),
+and is not offered for download; the comparison's own verdict, evidence and
+reasons are left exactly as that scan wrote them, and the report file is not
+touched.
+
+An observation, in five parts:
+
+* **Its own target only.** A check is keyed by provider, kind and identifier:
+  two services' identifiers are two namespaces, and a release's verdict never
+  answers for a recording's.
+* **Only while it is the newer word.** A check made *before* the comparison being
+  read describes a library that has since been read again, so it is not shown:
+  a new comparison supersedes every older one, and a recording the library
+  gained or lost since is reported as the new comparison finds it.
+* **Never a permanent refusal.** A refused target keeps its *Check again* action,
+  which is a new selection and a new check: a library or metadata change that
+  settles the conflict makes it downloadable again, and nothing has to be
+  deleted by hand.
+* **Never a failed request.** A refusal that came from a request that failed
+  (`provider_failed`) is dropped when the check is stored: nothing was learnt,
+  and a timeout is not a recording's identity.
+* **Bounded.** The newest 50 checks are kept (`downloads.CHECK_RETENTION`); older
+  ones are removed as new ones are written. Reading them tolerates damage: an
+  unreadable or malformed file is skipped, and one bad file cannot take the
+  discography down with it. Writing is atomic — a temporary file beside it, then
+  a rename — so a crash mid-write leaves the previous check whole.
+
+A confirmation with nothing to confirm says *No tracks eligible for download*,
+keeps every refusal and its evidence, and offers no download button at all —
+only a way to close it.
+
 ### What a target's evidence has to be
 
 Two things a run will not do on an old report's word:
@@ -1264,6 +1339,17 @@ they are: running streamrip needs no Node.
 - **Per-track outcomes need a record written by this version.** Records from
   before it (schema 1 without `tracks`) render exactly as they did, with their
   targets and no invented per-track lines.
+- **A provider may list a release under an artist whose own credits name
+  somebody else.** The discography is the service's list, passed through as it
+  came: of one artist's 46 listed releases, two were credited — album artist and
+  recording alike — to another artist entirely, with an artist id that was not
+  the one asked for. Those are neither collaborations (nothing on them credits
+  the artist) nor an attribution this project made. The comparison reports such
+  a release as missing from the library, and it may be downloaded, because two
+  credits and two codes are not proof of two recordings — and not proof of one
+  either. Whether such a release is the same audio under another name cannot be
+  settled from metadata alone, so nothing here claims it. Treat it as needs
+  review when the title and length match something the library already holds.
 
 ## What the API gives, and what it does not
 

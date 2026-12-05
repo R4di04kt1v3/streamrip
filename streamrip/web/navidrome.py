@@ -476,6 +476,62 @@ def runs_index(limit: int = 25) -> dict:
     return found
 
 
+def checks_index(limit: int = 50) -> dict:
+    """The newest word on each release and recording, from the stored checks.
+
+    A check is a document about a selection's targets: the library read again,
+    the service asked again. Reading the newest of them is enough to say what
+    the last check found, and needs no server, no provider and no library read.
+    Keys are `(source, kind, id)`; the first document that names a key is the
+    newest, because the listing is in the order the checks were made.
+    """
+
+    found: dict = {}
+    for document in downloads.list_checks(directory())[:limit]:
+        when = document.get("checked_at")
+        for target in document.get("targets") or ():
+            if not isinstance(target, dict):
+                continue
+            # The provider is part of the identity: two services' identifiers
+            # are two namespaces, and a Qobuz id must never answer for a Tidal
+            # one. A transient refusal is not kept: nothing was learnt.
+            key = (
+                str(target.get("source") or ""),
+                str(target.get("kind") or ""),
+                str(target.get("id") or ""),
+            )
+            if not key[2] or key in found or target.get("transient") is True:
+                continue
+            found[key] = {
+                "state": str(target.get("state") or ""),
+                "detail": str(target.get("detail") or ""),
+                "cause": str(target.get("cause") or ""),
+                "checked_at": when,
+                "selection_id": document.get("selection_id"),
+                "conflicts": [
+                    conflict
+                    for conflict in target.get("conflicts") or ()
+                    if isinstance(conflict, dict)
+                ],
+            }
+    return found
+
+
+def store_check(settings, view: dict, job: Job | None = None) -> None:
+    """Keep what a check found, so the tab still shows it after the job ends.
+
+    A check is the freshest thing anyone knows about a selection, and until it
+    was kept it died with the job that produced it: Discover went on offering a
+    release the check had just refused. Failing to store one is not a reason to
+    fail the run that made it.
+    """
+    try:
+        downloads.write_check(settings.directory, view)
+    except downloads.DownloadError as e:
+        if job is not None:
+            job.say(f"check: {e}", "warning")
+
+
 def _recent_executions(limit: int = 5) -> list[dict]:
     """The newest records, by what they downloaded and how it ended."""
     found: list[dict] = []
@@ -1010,6 +1066,9 @@ def preview_work(settings, selection_id: str, *, limit: int | None = None):
             job, lambda: runner.call(prepare(settings, selection_id, job))
         )
         view = downloads.preview(prepared, limit=limit)
+        # What this check found outlives the job: the tab reads it back, so a
+        # target it refused is not offered again as if nothing had been learnt.
+        store_check(settings, view, job)
         token = secrets.token_urlsafe(18)
         store = previews()
         now = time.time()
@@ -1069,6 +1128,7 @@ def download_work(settings, selection_id: str, token: str):
                 prepare(settings, selection_id, job)
             )
             view = downloads.preview(prepared, limit=entry.get("limit"))
+            store_check(settings, view, job)
             # What this run would do, hashed: if the plan, the folder, the
             # quality or the targets moved, the confirmation no longer holds.
             stamp = fingerprint(

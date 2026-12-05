@@ -1177,3 +1177,258 @@ def test_no_release_ever_carries_both_an_ownership_and_a_pending_label():
                 "partial_album",
                 "additional_tracks",
             }, state
+
+
+# -- what the last check of a selection found --------------------------------
+#
+# A check is the freshest thing anyone knows about a selection: the library read
+# again, the service asked again. It is not a new comparison, and it does not
+# rewrite the old one — it is shown beside it, and it decides whether a target
+# may still be offered.
+
+
+def a_check(
+    state: str,
+    *,
+    detail: str = "",
+    conflicts=(),
+    checked_at: str = "2026-03-01T00:00:00Z",
+) -> dict:
+    return {
+        "state": state,
+        "detail": detail,
+        "checked_at": checked_at,
+        "selection_id": "20260301T000000Z-cccccc",
+        "conflicts": list(conflicts),
+    }
+
+
+def a_conflict(remote_id: str = "t-1") -> dict:
+    return {
+        "id": "local-9",
+        "title": "One",
+        "artists": ["Sample Artist"],
+        "album_id": "local-album",
+        "isrc": ["QZAAA2500002"],
+        "duration_ms": 200_000,
+        "remote_id": remote_id,
+        "remote_title": "One",
+        "remote_isrc": "QZBBB2500003",
+        "remote_duration_ms": 200_000,
+        "remote_artists": ["Sample Artist"],
+    }
+
+
+def test_a_refused_release_is_shown_as_needing_review():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "release", "al-1"): a_check("uncertain", conflicts=[a_conflict()])
+        },
+    )["releases"][0]
+
+    # The comparison's own verdict is untouched: it said missing, and it still
+    # says missing. What changed is whether this release may be fetched.
+    assert release["state"] == "missing_album"
+    assert release["label"] == "Missing"
+    assert release["needs_review"] is True
+    assert release["check"]["state"] == "uncertain"
+    assert release["check"]["label"] == "Needs review"
+    assert release["eligible"] is True  # the offer is untouched
+    assert release["ready"] is False  # and a download would be refused again
+    # The conflict is shown with the facts it rests on, both sides of them.
+    conflict = release["check"]["conflicts"][0]
+    assert conflict["id"] == "local-9"
+    assert conflict["album_id"] == "local-album"
+    assert conflict["isrc"] == ["QZAAA2500002"]
+    assert conflict["remote_isrc"] == "QZBBB2500003"
+    assert conflict["duration_ms"] == conflict["remote_duration_ms"] == 200_000
+
+
+def test_a_refused_recording_is_not_offered_on_its_own():
+    document = a_report(
+        albums=[
+            a_release(
+                "partial_album",
+                [a_track("t-1", "One", state="confirmed"), a_track("t-2", "Two")],
+            )
+        ]
+    )
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "track", "t-2"): a_check(
+                "uncertain", conflicts=[a_conflict("t-2")]
+            )
+        },
+    )["releases"][0]
+    track = next(item for item in release["tracks"] if item["id"] == "t-2")
+
+    assert track["state"] == "missing"
+    assert track["eligible"] is True
+    assert track["ready"] is False
+    assert track["needs_review"] is True
+    assert track["check"]["conflicts"][0]["remote_id"] == "t-2"
+    # The recordings the library does hold are unaffected by it.
+    assert release["tracks"][0]["check"] == {}
+    assert release["tracks"][0]["needs_review"] is False
+
+
+def test_a_recordings_own_review_does_not_hide_the_release():
+    """A recording the check refused does not rewrite the release's verdict."""
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document, checks={(SOURCE, "track", "t-1"): a_check("uncertain")}
+    )["releases"][0]
+
+    # The release itself was never checked: what the comparison said of it
+    # stands, and its recording carries the newer word.
+    assert release["ready"] is True
+    assert release["needs_review"] is False
+    assert release["tracks"][0]["ready"] is False
+    assert release["tracks"][0]["needs_review"] is True
+
+
+def test_a_check_that_let_it_through_changes_nothing():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): a_check("ready")}
+    )["releases"][0]
+
+    assert release["ready"] is True
+    assert release["needs_review"] is False
+    assert release["check"]["label"] == ""
+    assert release["check"]["checked_at"] == "2026-03-01T00:00:00Z"
+
+
+def test_a_recording_the_library_gained_since_the_comparison_is_named_as_that():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): a_check("already_present")}
+    )["releases"][0]
+
+    assert release["ready"] is False
+    assert release["check"]["label"] == "In your library now"
+
+
+def test_a_release_never_checked_carries_no_check():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(document)["releases"][0]
+
+    assert release["check"] == {}
+    assert release["needs_review"] is False
+    assert release["ready"] is True
+
+
+def test_a_checks_markup_is_shown_as_text_not_run():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+    check = a_check("uncertain", detail="<script>alert(1)</script>")
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): check}
+    )["releases"][0]
+
+    # It is data: whatever escaping is done is done by whoever renders it.
+    assert release["check"]["detail"] == "<script>alert(1)</script>"
+
+
+# -- a check is an observation at a moment, and only of its own target ------
+
+
+def test_a_check_made_before_the_comparison_is_not_the_newer_word():
+    """The comparison read the library again afterwards: it is what is newer."""
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "release", "al-1"): a_check(
+                "uncertain", checked_at="2025-12-31T23:59:59Z"
+            )
+        },
+    )["releases"][0]
+
+    assert release["check"] == {}
+    assert release["ready"] is True
+
+
+def test_a_check_made_after_the_comparison_is_the_newer_word():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "release", "al-1"): a_check(
+                "uncertain", checked_at="2026-01-01T00:01:01Z"
+            )
+        },
+    )["releases"][0]
+
+    assert release["needs_review"] is True
+    assert release["ready"] is False
+
+
+def test_a_verdict_does_not_travel_to_another_provider():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document, checks={("tidal", "release", "al-1"): a_check("uncertain")}
+    )["releases"][0]
+
+    assert release["check"] == {}
+    assert release["ready"] is True
+
+
+def test_a_verdict_does_not_travel_to_another_release_or_recording():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+
+    release = discover.discography(
+        document,
+        checks={
+            (SOURCE, "release", "al-2"): a_check("uncertain"),
+            (SOURCE, "track", "t-2"): a_check("uncertain"),
+        },
+    )["releases"][0]
+
+    assert release["check"] == {}
+    assert release["tracks"][0]["check"] == {}
+    assert release["ready"] is True
+
+
+def test_a_failed_request_is_a_note_and_never_a_refusal():
+    """A timeout says nothing about the recording, so it decides nothing."""
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+    check = a_check("uncertain", detail="the service could not be asked: timeout")
+    check["transient"] = True
+    check["cause"] = "provider_failed"
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): check}
+    )["releases"][0]
+
+    assert release["check"]["transient"] is True
+    assert release["check"]["label"] == ""
+    assert release["ready"] is True
+    assert release["needs_review"] is False
+    # What it did say is still shown: it explains the last run, not a verdict.
+    assert "could not be asked" in release["check"]["detail"]
+
+
+def test_a_refusal_is_named_after_the_evidence_that_was_short():
+    document = a_report(albums=[a_release("missing_album", [a_track("t-1", "One")])])
+    check = a_check("uncertain", detail="the release's recordings came without credits")
+    check["cause"] = "credits_missing"
+
+    release = discover.discography(
+        document, checks={(SOURCE, "release", "al-1"): check}
+    )["releases"][0]
+
+    assert release["check"]["cause"] == "credits_missing"
+    assert release["check"]["detail"].startswith("the release's recordings came")

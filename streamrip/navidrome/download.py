@@ -34,6 +34,7 @@ missing, and nothing downloads on the strength of a scan identifier alone.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -55,11 +56,17 @@ from .lock import LOCK_NAME, ExecutionLock, LockError
 from .models import RemoteTrack, TrackState
 from .normalize import same_text
 lazy from ..client import Client
-lazy from .compare import LibraryIndex
+lazy from .compare import LibraryIndex, recording_facts
 
 logger = logging.getLogger("streamrip")
 
 EXECUTIONS_DIR = "navidrome/executions"
+CHECKS_DIR = "navidrome/checks"
+#: How many stored checks are kept. One file per selection, and the newest are
+#: the ones that describe the tab: a selection nobody has looked at in a hundred
+#: checks is a verdict about a library that has moved on. Documented in
+#: docs/navidrome.md, and enforced here rather than hoped for.
+CHECK_RETENTION = 50
 
 SCHEMA_VERSION = 1
 #: The shape of an execution id: the same as a scan's, and the only shape read
@@ -100,6 +107,30 @@ _CHECKOUT = Path(__file__).resolve().parents[2]
 #: What a target says when it was left for a later run: the only detail that
 #: makes a `not_attempted` one the caller's own limit rather than a failure.
 BEYOND_LIMIT = "beyond the limit for this run"
+
+#: Why a recording could not be told apart from one the library holds, in the
+#: terms of the evidence that was actually short: a conflict of codes is one
+#: sentence, a title nobody could check is another. The first says two
+#: recordings may be one; the second says nothing was known about either.
+CAUSE_DETAILS = {
+    "isrc_conflict": (
+        "a same-titled recording of the same artist is in the library under a "
+        "different code: the two cannot be told apart"
+    ),
+    "credits_missing": (
+        "the release's recordings came without artist credits, so a same-titled "
+        "recording in the library cannot be told apart from it"
+    ),
+    "duration_missing": (
+        "the release's recordings came without lengths, so a same-titled recording "
+        "in the library cannot be told apart from it"
+    ),
+    "insufficient_metadata": (
+        "nothing but the titles of this release's recordings is known, so a "
+        "same-titled recording in the library cannot be told apart from it"
+    ),
+    "provider_failed": "the service could not be asked: nothing was learnt about it",
+}
 
 
 class DownloadError(Exception):
@@ -196,11 +227,32 @@ def history_for(config) -> History | None:
 
 @dataclass(slots=True, frozen=True)
 class ReportedTrack:
-    """One recording a release holds, as the report recorded it."""
+    """One recording a release holds, as the report (or the service) stated it.
+
+    The comparison weighed a recording's title, code, artists and length; a
+    check that is handed only the first two is not weighing the same evidence,
+    and can turn a recording the comparison found absent into a conflict it
+    cannot settle. Everything known is carried, and what was never known stays
+    empty rather than being guessed at.
+    """
 
     id: str
     title: str | None = None
     isrc: str | None = None
+    artists: tuple[str, ...] = ()
+    duration_ms: int | None = None
+
+    def remote(self, source: str, album_id: str) -> RemoteTrack:
+        """The recording, as the library index looks one up."""
+        return RemoteTrack(
+            source=source,
+            id=self.id,
+            album_id=album_id,
+            title=self.title or "",
+            artists=self.artists,
+            duration_ms=self.duration_ms,
+            isrc=self.isrc,
+        )
 
 
 @dataclass(slots=True, frozen=True)
@@ -261,6 +313,19 @@ class Check:
     #: Recordings of it the library was found to have, and to lack.
     present: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
+    #: The local recordings a refusal rests on: their ids, titles, credits,
+    #: codes, lengths and releases. A refusal nobody can inspect is a verdict
+    #: without evidence.
+    conflicts: tuple[dict, ...] = ()
+    #: Why it was refused, in one word, so a page can say what is actually the
+    #: matter: ``isrc_conflict``, ``credits_missing``, ``duration_missing``,
+    #: ``insufficient_metadata``, ``provider_failed``. Empty when the state says
+    #: it better than a word can.
+    cause: str = ""
+    #: A refusal that came from a request that failed rather than from anything
+    #: the library or the service hold. Nothing was learnt, so nothing about it
+    #: is worth keeping: a timeout is not a recording's identity.
+    transient: bool = False
 
     @property
     def ready(self) -> bool:
@@ -503,10 +568,32 @@ def _reported_tracks(album: dict) -> tuple[ReportedTrack, ...]:
             id=str(track["id"]),
             title=track.get("title"),
             isrc=track.get("isrc"),
+            artists=_credits(track.get("artists")),
+            duration_ms=_milliseconds(track.get("duration_ms")),
         )
         for track in album.get("tracks") or []
         if isinstance(track, dict) and track.get("id")
     )
+
+
+def _credits(value: object) -> tuple[str, ...]:
+    """The artists a document states, and nothing if it states none.
+
+    A report written before the comparison stored them has no `artists` on its
+    recordings: that is missing evidence, not an empty credit list, and the two
+    must not read the same (an empty list would confirm a same-title recording
+    by anybody).
+    """
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(str(item) for item in value if isinstance(item, str) and item)
+
+
+def _milliseconds(value: object) -> int | None:
+    """A duration a document states, in whole milliseconds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if value > 0 else None
 
 
 # -- the library and the service, as they are now -------------------------
@@ -564,9 +651,17 @@ async def _check(
     """One target: the service first (when asked), then the library."""
     reported = target.reported
     if provider and client is not None:
-        state, detail, reported = await _provider_facts(target, client, reported)
+        state, detail, reported, transient = await _provider_facts(
+            target, client, reported
+        )
         if state:
-            return Check(target=target, state=state, detail=detail)
+            return Check(
+                target=target,
+                state=state,
+                detail=detail,
+                cause="provider_failed" if transient else "",
+                transient=transient,
+            )
 
     if index is None:
         return Check(
@@ -604,15 +699,15 @@ async def _check(
 
     presence = _presence(target, reported, index)
     if presence.unsettled:
+        cause = presence.causes[0] if presence.causes else "isrc_conflict"
         return Check(
             target=target,
             state=UNCERTAIN,
-            detail=(
-                "a recording of it is in the library under a different code: "
-                "the evidence conflicts"
-            ),
+            detail=CAUSE_DETAILS.get(cause, CAUSE_DETAILS["isrc_conflict"]),
             present=tuple(presence.present),
             missing=tuple(presence.missing),
+            conflicts=tuple(presence.conflicts),
+            cause=cause,
         )
     if presence.untitled:
         return Check(
@@ -653,6 +748,10 @@ class _Presence:
     missing: list[str] = field(default_factory=list)
     unsettled: list[str] = field(default_factory=list)
     untitled: list[str] = field(default_factory=list)
+    conflicts: list[dict] = field(default_factory=list)
+    #: Why each unsettled recording could not be settled, in the order the
+    #: recordings were looked at.
+    causes: list[str] = field(default_factory=list)
 
 
 def _presence(
@@ -662,6 +761,13 @@ def _presence(
 
     One local recording answers for one remote one, unless two remote entries
     carry the same code: then they are one recording listed twice.
+
+    Each recording is looked up with everything that is known about it — its
+    title, its code, its credits and its length — because that is what the
+    comparison weighed. Handing the index a title and a code alone made every
+    same-titled recording of the library a conflict, whatever its artist and
+    whatever its length: a recording the comparison had established as absent
+    (another artist's song of the same name) was refused here as unaccountable.
     """
     found = _Presence()
     taken: set[str] = set()
@@ -671,13 +777,7 @@ def _presence(
             found.untitled.append(track.id)
             continue
         code = (track.isrc or "").replace("-", "").upper()
-        remote = RemoteTrack(
-            source=target.source,
-            id=track.id,
-            album_id=target.album_id or target.id,
-            title=track.title,
-            isrc=track.isrc,
-        )
+        remote = track.remote(target.source, target.album_id or target.id)
         exclude = taken - {by_code[code]} if code in by_code else taken
         match = index.look(remote, exclude=set(exclude))
         if match.track is not None:
@@ -687,20 +787,51 @@ def _presence(
                 by_code[code] = match.track.id
         elif match.state is TrackState.AMBIGUOUS:
             found.unsettled.append(track.id)
+            found.causes.append(_cause_of(track))
+            for conflict in match.conflicts:
+                facts = recording_facts(conflict)
+                facts["remote_id"] = track.id
+                facts["remote_title"] = track.title
+                facts["remote_isrc"] = track.isrc
+                facts["remote_duration_ms"] = track.duration_ms
+                facts["remote_artists"] = list(track.artists)
+                found.conflicts.append(facts)
         else:
             found.missing.append(track.id)
     return found
 
 
+def _cause_of(track: ReportedTrack) -> str:
+    """What was missing, of the evidence a conflict would have to be settled on.
+
+    The conflict itself is a fact — the library has a same-titled recording
+    carrying another code — but *why* it could not be settled is what a reader
+    needs: two codes that disagree is not the same problem as credits that were
+    never sent. The most restrictive gap is the one named.
+    """
+    if not track.artists and not track.duration_ms:
+        return "insufficient_metadata"
+    if not track.artists:
+        return "credits_missing"
+    if not track.duration_ms:
+        return "duration_missing"
+    return "isrc_conflict"
+
+
 async def _provider_facts(
     target: Target, client: Client, reported: Sequence[ReportedTrack]
-) -> tuple[str, str, tuple[ReportedTrack, ...]]:
-    """The service's current word on a target: (state, detail, its recordings)."""
+) -> tuple[str, str, tuple[ReportedTrack, ...], bool]:
+    """The service's current word on a target: state, detail, recordings, transient.
+
+    `transient` is true only when the service could not be asked: that is a
+    failed request, not a fact about the release, and it must not outlive the
+    run that made it.
+    """
     try:
         if target.kind == RELEASE:
             album = await read_album(client, target.source, target.id)
             if album.available is False:
-                return UNAVAILABLE, "the service cannot supply it now", reported
+                return UNAVAILABLE, "the service cannot supply it now", reported, False
             if (
                 target.title
                 and album.title
@@ -713,6 +844,7 @@ async def _provider_facts(
                         "changed, so a new selection is needed"
                     ),
                     reported,
+                    False,
                 )
             # The service may name its recordings without describing them (an
             # album answer with track ids only): what the report already knew
@@ -723,6 +855,9 @@ async def _provider_facts(
                     track.id,
                     track.title or getattr(known.get(track.id), "title", None),
                     track.isrc or getattr(known.get(track.id), "isrc", None),
+                    track.artists or getattr(known.get(track.id), "artists", ()),
+                    _milliseconds(track.duration_ms)
+                    or getattr(known.get(track.id), "duration_ms", None),
                 )
                 for track in album.tracks
                 if track.id
@@ -735,7 +870,7 @@ async def _provider_facts(
             # are not the same release.
             changed = _contents_changed(reported, current)
             if changed:
-                return UNCERTAIN, changed, reported
+                return UNCERTAIN, changed, reported, False
             stated = len(current) or album.track_count
             if reported and stated and stated != len(reported):
                 return (
@@ -746,6 +881,7 @@ async def _provider_facts(
                         "is needed"
                     ),
                     reported,
+                    False,
                 )
             if current and album.track_count and len(current) < album.track_count:
                 # A short track list is a short answer, not a short release.
@@ -753,20 +889,31 @@ async def _provider_facts(
                     UNCERTAIN,
                     "the service returned fewer tracks than it says the release holds",
                     reported,
+                    False,
                 )
-            return READY, "", current or tuple(reported)
+            return READY, "", current or tuple(reported), False
         track = await read_track(client, target.source, target.id)
         if track.available is False:
-            return UNAVAILABLE, "the service cannot supply it now", reported
+            return UNAVAILABLE, "the service cannot supply it now", reported, False
         if target.title and track.title and not same_text(track.title, target.title):
             return (
                 UNCERTAIN,
                 f"the service now calls it {track.title!r}: its identity changed",
                 reported,
+                False,
             )
-        return READY, "", (ReportedTrack(track.id, track.title, track.isrc),)
+        return (
+            READY,
+            "",
+            (
+                ReportedTrack(
+                    track.id, track.title, track.isrc, track.artists, track.duration_ms
+                ),
+            ),
+            False,
+        )
     except CatalogError as e:
-        return UNCERTAIN, f"the service could not be asked: {e}", reported
+        return UNCERTAIN, f"the service could not be asked: {e}", reported, True
 
 
 def _contents_changed(
@@ -800,6 +947,7 @@ def preview(
     *,
     limit: int | None = None,
     history: History | None = None,
+    now: Callable[[], float] = time.time,
 ) -> dict:
     """What would happen, as a document. Nothing is fetched or written here.
 
@@ -843,6 +991,9 @@ def preview(
         "selection_id": prepared.validation.selection_id,
         "scan_id": prepared.validation.scan_id,
         "source": prepared.validation.source,
+        # When this was checked, so a page can say how fresh the verdict is and
+        # a stored check can be placed beside the report it revised.
+        "checked_at": reports.iso(now()),
         "provider_checked": prepared.provider_checked,
         "destination": str(prepared.destination) if prepared.destination else None,
         "quality": prepared.quality,
@@ -914,6 +1065,13 @@ def _target_preview(
         "history": dict(history or {"state": "unknown"}),
         "present": list(check.present),
         "missing": list(check.missing),
+        # What a refusal rests on, when it rests on a local recording: the
+        # recording's own facts, and the remote one they were weighed against.
+        "conflicts": [dict(conflict) for conflict in check.conflicts],
+        # Why it was refused, and whether that was a failed request rather than
+        # anything the library or the service hold.
+        "cause": check.cause,
+        "transient": check.transient,
         # Ready, but past this run's limit: not fetched now, and not refused.
         "deferred": deferred,
     }
@@ -1279,6 +1437,117 @@ def _status(outcomes: Sequence[dict], cancelled: bool) -> str:
     if any(state in SETTLED for state in states):
         return "partial"
     return "failed"
+
+
+# -- stored checks ---------------------------------------------------------
+#
+# A preview is the freshest thing anyone knows about a selection: the library
+# read again, the service asked again, every target weighed again. Until it was
+# stored, that knowledge died with the job that produced it, and Discover went
+# on showing the comparison's older verdict — a release offered for download
+# that the check had just refused. One file per selection, replaced on every
+# check: what is read back is always the newest word on that selection.
+
+
+def checks_dir(directory: Path) -> Path:
+    return Path(directory) / CHECKS_DIR
+
+
+def write_check(directory: Path, view: dict) -> Path:
+    """Store one checked selection atomically, under `navidrome/checks/`."""
+    selection_id = str(view.get("selection_id") or "")
+    if not NAME.match(f"{selection_id}.json"):
+        raise DownloadError(f"{selection_id!r} is not a selection id")
+    target = checks_dir(directory)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise DownloadError(f"cannot create {target}: {e}") from e
+    path = target / f"{selection_id}.json"
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(view, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+    except OSError as e:
+        temporary.unlink(missing_ok=True)
+        raise DownloadError(f"cannot write {path}: {e}") from e
+    _prune_checks(target)
+    return path
+
+
+def _prune_checks(target: Path) -> None:
+    """Keep the newest `CHECK_RETENTION` checks; older ones are observations, too.
+
+    A locked or unreadable folder is not a reason to fail the check that was
+    just written: what could be removed was removed, and the rest is what the
+    next write will try again.
+    """
+    with contextlib.suppress(OSError):
+        stored = sorted(
+            (
+                path
+                for path in target.iterdir()
+                if NAME.match(path.name) and path.name != ""
+            ),
+            reverse=True,
+        )
+        for path in stored[CHECK_RETENTION:]:
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
+def list_checks(directory: Path) -> list[dict]:
+    """Every stored check this module wrote, newest first.
+
+    A check is a document about a selection, not about a run: nothing here
+    fails because one of them is unreadable, and an unreadable one is skipped
+    rather than guessed at. The order is the order they were made in — the
+    `checked_at` each one carries — not the order their files were named in: a
+    selection re-checked today is newer than one first made yesterday, whatever
+    its file is called, and the newest word on a target is the one that counts.
+    """
+    found: list[tuple[str, dict]] = []
+    target = checks_dir(directory)
+    if not target.is_dir():
+        return []
+    for path in target.iterdir():
+        if not NAME.match(path.name):
+            continue
+        try:
+            with path.open(encoding="utf-8") as handle:
+                document = json.load(handle)
+        except (OSError, ValueError) as e:
+            logger.debug("unreadable check %s: %s", path.name, e)
+            continue
+        if not isinstance(document, dict):
+            continue
+        when = document.get("checked_at")
+        found.append((str(when or path.stem), document))
+    found.sort(key=lambda pair: pair[0], reverse=True)
+    return [document for _, document in found]
+
+
+def read_check(directory: Path, selection_id: str) -> dict:
+    """One stored check, by the selection it was made for."""
+    if not NAME.match(f"{selection_id}.json"):
+        raise DownloadError(f"{selection_id!r} is not a selection id")
+    path = checks_dir(directory) / f"{selection_id}.json"
+    try:
+        with path.open(encoding="utf-8") as handle:
+            document = json.load(handle)
+    except OSError as e:
+        raise DownloadError(f"no check of {selection_id} at {path}") from e
+    except ValueError as e:
+        raise DownloadError(
+            f"the check of {selection_id} is not valid JSON: {e}"
+        ) from e
+    if not isinstance(document, dict):
+        raise DownloadError(f"the check of {selection_id} is not a document")
+    return document
 
 
 # -- execution records -----------------------------------------------------

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { JobSlot } from "../lib/jobs.svelte";
+  import NavidromeConflicts from "../lib/NavidromeConflicts.svelte";
   import NavidromeConfirm from "../lib/NavidromeConfirm.svelte";
   import NavidromeJob from "../lib/NavidromeJob.svelte";
   import {
+    cause as causeWords,
     duration,
     loadArtist,
     loadState,
@@ -566,6 +568,9 @@
                   {#if release.download.label}
                     <Badge tone={toneOf(release.download.state)} text={release.download.label} />
                   {/if}
+                  {#if release.check.label}
+                    <Badge tone={toneOf(release.check.state)} text={release.check.label} />
+                  {/if}
                   {#if release.edition}<span class="text-xs text-muted">{release.edition}</span>{/if}
                 </div>
                 <p class="mt-1 text-xs text-muted">
@@ -575,9 +580,16 @@
                   {#if release.inspected === false}· its tracks were never read{/if}
                 </p>
                 {#if release.reason}<p class="mt-1 text-xs text-muted">{release.reason}</p>{/if}
+                {#if release.check.detail}
+                  <p class="mt-1 text-xs text-muted">
+                    Last check{release.check.checked_at ? ` (${when(release.check.checked_at)})` : ""}:
+                    {release.check.detail}
+                    {#if release.check.cause}· {causeWords(release.check.cause)}{/if}
+                  </p>
+                {/if}
               </div>
               <div class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
-                {#if release.eligible && release.download.history !== "all"}
+                {#if release.ready && release.download.history !== "all"}
                   <button
                     type="button"
                     class="btn btn-small btn-primary"
@@ -585,6 +597,18 @@
                     onclick={() => void propose({ releases: [release.id] })}
                   >
                     Download
+                  </button>
+                {:else if release.check.label && release.eligible}
+                  <!-- The last check refused it. That is an observation, not a
+                       verdict for good: choosing it again checks it again. -->
+                  <button
+                    type="button"
+                    class="btn btn-small"
+                    disabled={busy}
+                    title="The last check refused it; this checks it again"
+                    onclick={() => void propose({ releases: [release.id] })}
+                  >
+                    Check again
                   </button>
                 {:else if release.state !== "missing_album" && release.download.history !== "all" && missingOf(release) && release.tracks.length}
                   <button
@@ -621,6 +645,9 @@
                     </span>
                     <span class="shrink-0 text-xs text-muted">{duration(track.duration_ms)}</span>
                     <Badge tone={toneOf(track.state)} text={track.label} />
+                    {#if track.check.label}
+                      <Badge tone={toneOf(track.check.state)} text={track.check.label} />
+                    {/if}
                     {#if track.download?.claim && track.download.state === "in_history"}
                       <span class="shrink-0 text-xs text-muted" title="streamrip downloaded it, but Navidrome has not imported it">
                         downloaded
@@ -628,7 +655,7 @@
                     {:else if track.download?.claim && track.download.failed}
                       <span class="shrink-0 text-xs text-error" title="streamrip recorded a failed download">failed before</span>
                     {/if}
-                    {#if track.eligible}
+                    {#if track.ready}
                       <button
                         type="button"
                         class="btn btn-small"
@@ -637,12 +664,36 @@
                       >
                         Download
                       </button>
+                    {:else if track.check.label && track.eligible}
+                      <button
+                        type="button"
+                        class="btn btn-small"
+                        disabled={busy}
+                        title="The last check refused it; this checks it again"
+                        onclick={() => void propose({ tracks: [track.id] })}
+                      >
+                        Check again
+                      </button>
                     {:else}
                       <span class="w-16"></span>
                     {/if}
                   </li>
                 {/each}
               </ul>
+              {#if release.check.conflicts.length || release.tracks.some((item) => item.check.conflicts.length)}
+                <details class="mt-2">
+                  <summary class="cursor-pointer text-xs text-accent hover:underline">
+                    What stopped the last check
+                  </summary>
+                  {#if release.check.conflicts.length}
+                    <NavidromeConflicts conflicts={release.check.conflicts} />
+                  {/if}
+                  {#each release.tracks.filter((item) => item.check.conflicts.length) as track (track.id)}
+                    <p class="mt-2 text-xs font-medium text-text">{track.title ?? track.id}</p>
+                    <NavidromeConflicts conflicts={track.check.conflicts} />
+                  {/each}
+                </details>
+              {/if}
               {#if release.evidence.length}
                 <details class="mt-2">
                   <summary class="cursor-pointer text-xs text-accent hover:underline">Why the comparison says so</summary>

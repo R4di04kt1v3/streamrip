@@ -344,6 +344,10 @@ def artist_view() -> Response:
             artist_id=found.artist_id,
             history=downloads.history_for(get_config()),
             runs=tab.runs_index(),
+            # The newest check of a selection, beside the comparison it revised:
+            # what the tab last found out about these targets, without asking
+            # the service or reading the library again.
+            checks=tab.checks_index(),
         )
         return jsonify({"compared": True, **view})
     return jsonify(

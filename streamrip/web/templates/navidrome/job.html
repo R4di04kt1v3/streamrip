@@ -89,6 +89,17 @@
               <td class="nd-sub">
                 {{ target.detail }}
                 {% if target.missing %}<div class="nd-note">{{ target.missing|length }} recording(s) still missing</div>{% endif %}
+                {% for conflict in target.conflicts %}
+                  <div class="nd-note">
+                    The library has {{ conflict.title or conflict.id }}
+                    {% if conflict.artists %}by {{ conflict.artists|join(", ") }}{% endif %}
+                    · {{ conflict.isrc|join(", ") or "no code" }}
+                    {% if conflict.duration_ms %}· {{ (conflict.duration_ms / 1000)|round|int // 60 }}:{{ "%02d"|format((conflict.duration_ms / 1000)|round|int % 60) }}{% endif %}
+                    (recording <code>{{ conflict.id }}</code>{% if conflict.album_id %} on <code>{{ conflict.album_id }}</code>{% endif %})
+                    — the release's carries {{ conflict.remote_isrc or "no code" }}
+                    {% if conflict.remote_duration_ms %}· {{ (conflict.remote_duration_ms / 1000)|round|int // 60 }}:{{ "%02d"|format((conflict.remote_duration_ms / 1000)|round|int % 60) }}{% endif %}.
+                  </div>
+                {% endfor %}
               </td>
             </tr>
           {% endfor %}
@@ -108,7 +119,7 @@
         </span>
       </form>
     {% else %}
-      <p class="nd-note">Nothing here can be downloaded: every target was refused, and the reasons are above.</p>
+      <p class="nd-note">No tracks eligible for download: every target was refused, and the reasons are above.</p>
     {% endif %}
   </section>
 {% endif %}

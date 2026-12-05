@@ -108,6 +108,23 @@ _PRESENT_IN_LIBRARY = (
     AlbumState.EQUIVALENT_EDITION.value,
 )
 
+#: What the last check of a selection said about a target, and which of those
+#: answers stop a download. A check is the freshest thing anyone knows about a
+#: selection — the library read again, the service asked again — so a target it
+#: refused is shown as it now is, not as the comparison found it: a recording
+#: the comparison called absent and the check calls a conflict is one to look
+#: at, and offering it again invites the same refusal.
+CHECK_READY = frozenset({"", "ready", "skipped_by_history"})
+
+#: How a refused target is shown when the check, not the comparison, refused it.
+CHECK_LABELS = {
+    "uncertain": "Needs review",
+    "already_present": "In your library now",
+    "unavailable": "The service cannot supply it",
+    "unsupported": "Unsupported",
+    "failed": "The check failed",
+}
+
 #: Why a discography came back with nothing to show, when it did.
 EMPTY_MEANINGS = {
     "unresolved": (
@@ -247,6 +264,7 @@ def discography(
     source: str | None = None,
     history=None,
     runs: dict | None = None,
+    checks: dict | None = None,
 ) -> dict:
     """One artist's releases, as the interface shows them. No request is made.
 
@@ -257,8 +275,21 @@ def discography(
     maps ``(kind, id)`` to the outcome of the last execution that touched it.
     Neither changes a library verdict: a downloaded recording is not in
     Navidrome, and this says so.
+
+    `checks` maps ``(source, kind, id)`` to what the last check of a selection
+    found — the library read again, the service asked again. It does not revise
+    the comparison either: it is shown beside it, as the newer of the two, and
+    it is what decides whether a target may still be offered. The comparison's
+    own words are kept as it wrote them.
+
+    Two things stop a check from being the newer word: it was made *before* the
+    comparison being read (then the comparison is what is newer, and the check
+    describes a library that has since been read again), and it refused because
+    a request failed rather than because of anything the library or the service
+    hold. Neither is an identity decision, so neither is shown as one.
     """
     current = reports.normalize(document)
+    compared_at = current.get("finished_at") or current.get("started_at")
     artist = find(current, artist_id=artist_id, source=source)
     view = selections.view(current)
     offers = {offer.album_id: offer for offer in view.offers}
@@ -274,6 +305,8 @@ def discography(
             view.source,
             history=history,
             runs=runs or {},
+            checks=checks or {},
+            compared_at=compared_at,
         )
         for entry in entries
         for album in entry.get("albums") or []
@@ -352,15 +385,26 @@ def _artist_facts(artist: Artist | None, counts: dict) -> dict:
 
 
 def _release(
-    album: dict, offer, source: str, *, history=None, runs: dict | None = None
+    album: dict,
+    offer,
+    source: str,
+    *,
+    history=None,
+    runs: dict | None = None,
+    checks: dict | None = None,
+    compared_at: str | None = None,
 ) -> dict:
     """One release row: its verdict, what may be chosen of it, its recordings.
 
     Its `state` is what the *library* holds — never what streamrip downloaded.
     `download` is the other fact: upstream's history, and the last execution
-    that touched it.
+    that touched it. `check` is the newest word on whether it may be fetched:
+    empty when it has never been checked, or when the check is older than the
+    comparison on screen.
     """
     state = str(album.get("state") or "")
+    album_id = str(album.get("id") or "")
+    check = _check_facts(checks, source, "release", album_id, compared_at=compared_at)
     settled = state not in UNSETTLED
     tracks = list(album.get("tracks") or [])
     missing = {
@@ -373,8 +417,9 @@ def _release(
         for track in tracks
         if _track_state(track) in {"ambiguous", "unknown", "unavailable"}
     }
+    eligible = bool(offer.eligible) if offer is not None else False
     return {
-        "id": str(album.get("id") or ""),
+        "id": album_id,
         "title": str(album.get("title") or ""),
         "state": state,
         "label": ALBUM_LABELS.get(
@@ -395,15 +440,30 @@ def _release(
         "confirmed": _int(album.get("confirmed")) or 0,
         "missing": len(missing),
         "uncertain": len(uncertain),
-        # What may be chosen: the whole release, or its missing recordings.
-        "eligible": bool(offer.eligible) if offer is not None else False,
+        # What may be chosen: the whole release, or its missing recordings. A
+        # refusal is a statement about a moment, so it never takes the choice
+        # away — it says the choice will be checked again, and `ready` is what
+        # a download button may rest on.
+        "eligible": eligible,
+        "ready": eligible and not _refused(check),
+        "check": check,
+        "needs_review": str(check.get("state") or "") == "uncertain"
+        and not check.get("transient"),
         "track_ids": sorted(track for track in missing if track),
         "uncertain_track_ids": sorted(track for track in uncertain if track),
         "evidence": [
             item for item in album.get("evidence") or () if isinstance(item, dict)
         ],
         "tracks": [
-            _track(track, source, settled=settled, history=history, runs=runs)
+            _track(
+                track,
+                source,
+                settled=settled,
+                history=history,
+                runs=runs,
+                checks=checks,
+                compared_at=compared_at,
+            )
             for track in tracks
         ],
         "short": state in reports.SHORT_STATES,
@@ -508,10 +568,15 @@ def _track(
     settled: bool = True,
     history=None,
     runs: dict | None = None,
+    checks: dict | None = None,
+    compared_at: str | None = None,
 ) -> dict:
     state = _track_state(track)
+    track_id = str(track.get("id") or "")
+    check = _check_facts(checks, source, "track", track_id, compared_at=compared_at)
+    eligible = state == "missing" and settled
     return {
-        "id": str(track.get("id") or ""),
+        "id": track_id,
         "title": track.get("title"),
         "state": state,
         "label": TRACK_LABELS.get(state, state or "unknown"),
@@ -524,7 +589,13 @@ def _track(
         # A missing recording of an inspected, settled release is the one thing
         # that may be fetched on its own. A recording of a release whose own
         # identity is unsettled inherits that doubt: it is shown, and refused.
-        "eligible": state == "missing" and settled,
+        # A recording the last check refused is checked again before it is
+        # fetched, not hidden: see the release row above.
+        "eligible": eligible,
+        "ready": eligible and not _refused(check),
+        "check": check,
+        "needs_review": str(check.get("state") or "") == "uncertain"
+        and not check.get("transient"),
         "evidence": [
             item for item in track.get("evidence") or () if isinstance(item, dict)
         ],
@@ -580,6 +651,62 @@ def _track_download(track: dict, source: str, history, runs: dict) -> dict:
 
 def _track_state(track: dict) -> str:
     return str(track.get("state") or "")
+
+
+def _check_facts(
+    checks: dict | None,
+    source: str,
+    kind: str,
+    identifier: str,
+    *,
+    compared_at: str | None = None,
+) -> dict:
+    """What the last check said about one target, in the words this module shows.
+
+    Empty when it was never checked, and empty when the check is older than the
+    comparison being read: that comparison read the library again afterwards, so
+    the check describes a library that has since been re-read. Everything kept
+    is a fact the check recorded — its own state and detail, when it was made,
+    why it refused, and the local recordings a conflict rests on — and nothing
+    is inferred from it. A check that refused because a request failed is
+    carried as a note, never as a verdict: a timeout is not an identity.
+    """
+    if not checks or not identifier:
+        return {}
+    found = checks.get((source, kind, identifier))
+    if not isinstance(found, dict):
+        return {}
+    state = str(found.get("state") or "")
+    when = found.get("checked_at")
+    if compared_at and when and str(when) <= str(compared_at):
+        return {}
+    transient = found.get("transient") is True
+    conflicts = [
+        dict(item) for item in found.get("conflicts") or () if isinstance(item, dict)
+    ]
+    return {
+        "state": state,
+        "label": ""
+        if state in CHECK_READY or transient
+        else CHECK_LABELS.get(state, state),
+        "detail": str(found.get("detail") or ""),
+        "checked_at": when,
+        "selection_id": found.get("selection_id"),
+        "cause": str(found.get("cause") or ""),
+        "transient": transient,
+        "conflicts": conflicts,
+    }
+
+
+def _refused(check: dict) -> bool:
+    """Whether a check stops a download, as opposed to merely noting something.
+
+    A failed request does not: nothing was learnt about the recording. Nor does
+    a check that let the target through.
+    """
+    if not check or check.get("transient"):
+        return False
+    return str(check.get("state") or "") not in CHECK_READY
 
 
 def _reason(album: dict, offer) -> str:

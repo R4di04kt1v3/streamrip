@@ -1206,7 +1206,170 @@ def test_the_preview_says_why_something_is_refused(client, home, prepared):
     page = html(client.get(f"/navidrome/job/{job['id']}"))
 
     assert "the library could not be verified" in page
-    assert "Nothing here can be downloaded" in page
+    # A confirmation with nothing to confirm says so, and offers no download.
+    assert "No tracks eligible for download" in page
+    assert "Download 0 target(s) now" not in page
+
+
+def test_a_preview_of_nothing_keeps_its_reasons_and_stores_them(client, home, prepared):
+    """The check outlives the job: the tab shows it after the page is gone."""
+    prepared(a_plan(home), ready=False)
+    plan = selections.read(home, selections.list_plans(home)[0].selection_id)
+
+    job = previewed(client, plan)
+    page = html(client.get(f"/navidrome/job/{job['id']}"))
+
+    stored = dl.read_check(home, plan["selection_id"])
+    assert stored["targets"][0]["state"] == dl.UNCERTAIN
+    assert stored["totals"]["executable"] == 0
+    assert stored["checked_at"]
+    # It is the newest word on the selection, and there is one of it.
+    assert [item["selection_id"] for item in dl.list_checks(home)] == [
+        plan["selection_id"]
+    ]
+    assert "the library could not be verified" in page
+
+
+def test_the_confirmation_of_nothing_offers_nothing_to_confirm():
+    """The dialog's own words, which no server-rendered page can check.
+
+    A confirmation with no eligible target used to be headed "Download nothing
+    that can be downloaded" with the download button disabled. It says what it
+    means now, and the only thing left to press is the way out.
+    """
+    source = (
+        Path(__file__).parents[1]
+        / "frontend"
+        / "src"
+        / "lib"
+        / "NavidromeConfirm.svelte"
+    ).read_text(encoding="utf-8")
+
+    assert ': "No tracks eligible for download"' in source
+    assert '<h2 class="text-lg font-semibold">Download {what}</h2>' not in source
+    assert 'counted(ready) || "nothing that can be downloaded"' not in source
+    without_a_target = source.split("{:else}", 1)[-1]
+    assert "Close" in without_a_target
+    assert "onconfirm" not in without_a_target
+
+
+def a_check_document(selection_id: str, *, checked_at: str, **target) -> dict:
+    """One stored check, as `downloads.write_check` would have written it."""
+    return {
+        "schema_version": dl.SCHEMA_VERSION,
+        "selection_id": selection_id,
+        "scan_id": SCAN,
+        "source": "qobuz",
+        "checked_at": checked_at,
+        "provider_checked": True,
+        "destination": "/tmp/music",
+        "quality": {},
+        "inventory": {"releases": 1, "tracks": 1, "verified": True},
+        "totals": {"targets": 1, "executable": 0, "refused": 1, "run": 0},
+        "counts": {dl.UNCERTAIN: 1},
+        "targets": [
+            {
+                "kind": "release",
+                "source": "qobuz",
+                "id": "al-1",
+                "album_id": "al-1",
+                "title": "Missing",
+                "state": dl.UNCERTAIN,
+                "detail": "a same-titled recording of the same artist is in the library",
+                "cause": "isrc_conflict",
+                "conflicts": [],
+                **target,
+            }
+        ],
+        "notes": [],
+    }
+
+
+def test_the_newest_check_on_a_target_is_the_one_made_last(client, home):
+    """A selection re-checked today outranks one first made yesterday."""
+    a_report(home)
+    dl.write_check(
+        home,
+        a_check_document("20261231T000000Z-bbbbbb", checked_at="2026-01-02T00:00:00Z"),
+    )
+    dl.write_check(
+        home,
+        a_check_document(
+            "20260101T000000Z-aaaaaa",
+            checked_at="2026-03-01T00:00:00Z",
+            detail="the newer word",
+        ),
+    )
+
+    found = client.get("/navidrome/api/artist?source=qobuz&id=1234567").get_json()
+    release = next(item for item in found["releases"] if item["id"] == "al-1")
+
+    assert release["check"]["detail"] == "the newer word"
+    assert release["check"]["checked_at"] == "2026-03-01T00:00:00Z"
+
+
+def test_a_failed_request_is_never_kept_as_a_refusal(client, home):
+    a_report(home)
+    dl.write_check(
+        home,
+        a_check_document(
+            "20260301T000000Z-cccccc",
+            checked_at="2026-03-01T00:00:00Z",
+            transient=True,
+            cause="provider_failed",
+            state="uncertain",
+        ),
+    )
+
+    found = client.get("/navidrome/api/artist?source=qobuz&id=1234567").get_json()
+    release = next(item for item in found["releases"] if item["id"] == "al-1")
+
+    assert release["needs_review"] is False
+    assert release["ready"] is True
+
+
+def test_a_corrupt_check_does_not_break_the_discography(client, home):
+    a_report(home)
+    dl.write_check(
+        home,
+        a_check_document("20260301T000000Z-cccccc", checked_at="2026-03-01T00:00:00Z"),
+    )
+    folder = home / dl.CHECKS_DIR
+    (folder / "20260401T000000Z-dddddd.json").write_text("{not json", encoding="utf-8")
+    (folder / "20260501T000000Z-eeeeee.json").write_text("[]", encoding="utf-8")
+    (folder / "20260601T000000Z-ffffff.json").write_text(
+        '{"selection_id": "20260601T000000Z-ffffff", "targets": "not a list"}',
+        encoding="utf-8",
+    )
+
+    response = client.get("/navidrome/api/artist?source=qobuz&id=1234567")
+
+    assert response.status_code == 200
+    assert response.get_json()["compared"] is True
+
+
+def test_a_check_never_touches_the_stored_report(client, home, prepared):
+    """Historical comparisons are immutable: a check is a document of its own."""
+    prepared(a_plan(home))
+    folder = home / "navidrome" / "reports"
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+
+    previewed(
+        client, selections.read(home, selections.list_plans(home)[0].selection_id)
+    )
+
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+
+def test_the_refused_card_can_be_checked_again():
+    """A refusal is an observation, so the card offers the check, not a wall."""
+    source = (
+        Path(__file__).parents[1] / "frontend" / "src" / "pages" / "Navidrome.svelte"
+    ).read_text(encoding="utf-8")
+
+    assert "Check again" in source
+    assert "release.ready" in source
+    assert "track.ready" in source
 
 
 def test_a_download_must_come_from_a_preview(client, home):

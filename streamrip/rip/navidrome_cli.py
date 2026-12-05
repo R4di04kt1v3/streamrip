@@ -1687,6 +1687,12 @@ def _download_flow(
             # The limit the run will use, applied before anything is asked:
             # a confirmation that says three and fetches one is a lie.
             view = downloads.preview(prepared, limit=limit)
+            # The check outlives the command, as it does in the browser: what
+            # was found here is what the tab shows next time it is opened.
+            try:
+                downloads.write_check(directory, view)
+            except downloads.DownloadError as e:
+                logging.getLogger("streamrip").debug("check not stored: %s", e)
             if dry_run:
                 if as_json:
                     click.echo(json.dumps(view, ensure_ascii=False, indent=2))
