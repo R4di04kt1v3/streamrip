@@ -23,7 +23,7 @@
 #   SHA256SUMS, and a short report of what the wheel contains.
 #
 # The version is upstream's plus this fork's revision (see pyproject.toml):
-# 2.8.4+navidrome.1 builds streamrip-2.8.4+navidrome.1-py3-none-any.whl. PEP 440
+# 2.8.4+navidrome.2 builds streamrip-2.8.4+navidrome.2-py3-none-any.whl. PEP 440
 # local versions are legal in a wheel filename and understood by pip and pipx.
 
 set -euo pipefail

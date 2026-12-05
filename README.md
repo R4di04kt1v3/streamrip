@@ -36,7 +36,7 @@ browser.
 > [This fork](#this-fork-streamrip-navidrome) install this project instead.
 >
 > - Releases: **[gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases](https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases)**
-> - Version: upstream's release plus this fork's revision, `2.8.4+navidrome.1`.
+> - Version: upstream's release plus this fork's revision, `2.8.4+navidrome.2`.
 >   `streamrip-navidrome --version` prints it, so an installation of the original
 >   and one of this fork are never confused.
 > - Your own state, separate from a stock install:
@@ -164,9 +164,9 @@ and installs **beside** an existing streamrip rather than over it:
 
 ```console
 $ pipx install --python 3.15 --suffix=-navidrome \
-    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.1/streamrip-2.8.4+navidrome.1-py3-none-any.whl"
+    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.2/streamrip-2.8.4+navidrome.2-py3-none-any.whl"
 $ streamrip-navidrome --version
-streamrip-navidrome, version 2.8.4+navidrome.1
+streamrip-navidrome, version 2.8.4+navidrome.2
 ```
 
 It needs Python 3.15 and ffmpeg (the wheel bundles one when the system has
