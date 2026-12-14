@@ -77,8 +77,8 @@ No `sudo`, no global Python, no global npm package, no new packaging framework.
 Artifacts (2.8.6+navidrome.1, on the machine this was first built on):
 
 ```
-streamrip-2.8.6+navidrome.1-py3-none-any.whl   624 kB   163 files
-streamrip-2.8.6+navidrome.1.tar.gz             568 kB
+streamrip-2.8.6+navidrome.1-py3-none-any.whl   628 kB   163 files
+streamrip-2.8.6+navidrome.1.tar.gz             572 kB
 SHA256SUMS
 ```
 
@@ -87,7 +87,12 @@ the commit's timestamp, two builds of the same tree produce byte-identical
 archives. `client/rip` — the Go program of the direct Spotify backend — is
 excluded from the package (`source-exclude` in `pyproject.toml`); a wheel carries
 Python only, and the program is fetched from the upstream release named by
-`UPSTREAM_VERSION` the first time that backend is used.
+`UPSTREAM_VERSION` the first time that backend is used, into
+`~/.local/share/streamrip/streamrip-<UPSTREAM_VERSION>/`. It is kept per
+release on purpose: this build no longer reads the flat
+`~/.local/share/streamrip/streamrip` a stock streamrip also uses, because
+whichever version fetched there first would have handed its binary to every
+other one. To use a tool built by hand, name it in `STREAMRIP_TOOL`.
 
 The wheel contains the whole `streamrip` package — upstream's modules, the
 `navidrome` modules, the Navidrome CLI, the Flask blueprints, the Jinja
@@ -202,6 +207,24 @@ the cache may be, and says so. Back up the configuration directory before an
 upgrade that changes a schema — a report, plan or record from an older schema is
 read as described above, and one from a *newer* schema is refused rather than
 misread.
+
+## Known limitations, by design
+
+- **A record needs the run to end cleanly.** A cancelled run writes what
+  arrived, after its work returns: a clean stop waits a bounded moment
+  (`Runner.stop`'s `STOP_TIMEOUT`) for that to happen. `SIGKILL`, a power loss
+  or a container killed from outside ends no thread gracefully, so that run
+  leaves no execution record at all — nothing claims it finished, and the
+  targets stay in the library as they were. There is no journal and none is
+  planned: a record written by half a process would be worse than none.
+- **Download history is not the disk.** A recording in streamrip's download
+  history is skipped by the pipeline even if the file has since been deleted or
+  moved, because history records a download, not a filesystem. The execution
+  page says exactly that ("It never says Navidrome now has them"), and the
+  recording is reported as `skipped_by_history`. Upstream's `--no-db` already
+  downloads something already in history; a redownload action in the Navidrome
+  tab would be a new workflow, and is proposed separately rather than added
+  here.
 
 ## Upgrading and rolling back
 
