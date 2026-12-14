@@ -74,13 +74,20 @@ The script is the whole procedure; it uses nothing that is not in the checkout:
 
 No `sudo`, no global Python, no global npm package, no new packaging framework.
 
-Artifacts (2.8.4+navidrome.6, on the machine this was first built on):
+Artifacts (2.8.6+navidrome.1, on the machine this was first built on):
 
 ```
-streamrip-2.8.4+navidrome.6-py3-none-any.whl   611 kB   159 files
-streamrip-2.8.4+navidrome.6.tar.gz             557 kB
+streamrip-2.8.6+navidrome.1-py3-none-any.whl   624 kB   163 files
+streamrip-2.8.6+navidrome.1.tar.gz             568 kB
 SHA256SUMS
 ```
+
+The build is reproducible from a clean checkout: with `SOURCE_DATE_EPOCH` set to
+the commit's timestamp, two builds of the same tree produce byte-identical
+archives. `client/rip` — the Go program of the direct Spotify backend — is
+excluded from the package (`source-exclude` in `pyproject.toml`); a wheel carries
+Python only, and the program is fetched from the upstream release named by
+`UPSTREAM_VERSION` the first time that backend is used.
 
 The wheel contains the whole `streamrip` package — upstream's modules, the
 `navidrome` modules, the Navidrome CLI, the Flask blueprints, the Jinja
@@ -220,6 +227,19 @@ Two things a rollback cannot undo by itself: a report or selection written by a
 newer schema (it is refused, not misread — restore the backup if you need it),
 and files already downloaded. Nothing here ever deletes downloads, rewrites
 Navidrome or triggers a library rescan.
+
+One configuration change needs a line edited before rolling back past it. 2.8.6
+renamed Spotify's `backend`: `"spotify"` became `"soloist"` (`"direct"` and
+`"youtube"` are the others), and a configuration still saying `"spotify"` is
+read as `"soloist"` and saved that way. A wheel from before 2.8.6 does not know
+`soloist`: it loads without error, but reads the value as "not the Spotify
+backend" and quietly sends Spotify downloads to YouTube Music instead. Before
+rolling back to `2.8.4+navidrome.6` or earlier, set it back in `config.toml`:
+
+```console
+$ sed -i 's/^backend = "soloist"/backend = "spotify"/' \
+      ~/.config/streamrip-navidrome/config.toml
+```
 
 There is no automatic upgrade and no background update job, by design.
 
