@@ -35,6 +35,7 @@ from ..utils.version import (
     REPOSITORY,
     is_newer_version,
     latest_streamrip_version,
+    update_check_disabled,
 )
 from .accounts_cli import accounts, login, logout, verify
 from .navidrome_cli import navidrome
@@ -296,8 +297,7 @@ def _update_check_disabled(config_path: Path) -> bool:
     that cannot be read leaves the check on: `rip()` is what reports a broken
     config.
     """
-    flag = os.environ.get("STREAMRIP_NO_UPDATE_CHECK", "").lower()
-    if flag not in {"", "0", "false", "no"}:
+    if update_check_disabled():  # the same reading the About page shares
         return True
     try:
         with config_path.open("rb") as f:

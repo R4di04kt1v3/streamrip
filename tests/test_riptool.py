@@ -31,7 +31,7 @@ def release(monkeypatch, tmp_path):
     monkeypatch.setattr(riptool, "RELEASES", (REF,))
     monkeypatch.setattr(riptool, "SYSTEM", tmp_path / "system" / "streamrip")
     monkeypatch.setattr(riptool, "ASSETS", {(sys.platform, platform.machine()): ASSET})
-    return tmp_path / "home" / "streamrip"
+    return tmp_path / "home" / f"streamrip-{riptool.UPSTREAM_VERSION}" / "streamrip"
 
 
 # --- where it may be ----------------------------------------------------------
@@ -43,12 +43,11 @@ def test_the_tool_is_asked_where_a_package_would_put_it(monkeypatch, tmp_path):
     monkeypatch.setattr(riptool, "SYSTEM", tmp_path / "system" / "streamrip")
     monkeypatch.setattr(riptool, "_home", lambda: tmp_path / "home")
 
-    # The last one is where it lived under its old name, so an install from
-    # before the rename keeps working without fetching anything.
+    # This release's own directory, and no version-agnostic one: a binary some
+    # other version fetched is exactly what must not be picked up here.
     assert riptool.locations() == [
         tmp_path / "system" / "streamrip",
-        tmp_path / "home" / "streamrip",
-        tmp_path / "home" / "rip" / "rip",
+        tmp_path / "home" / f"streamrip-{riptool.UPSTREAM_VERSION}" / "streamrip",
     ]
 
 
@@ -63,10 +62,11 @@ def test_the_override_is_the_only_place_asked(monkeypatch, tmp_path):
 def test_the_tool_is_found_where_it_already_is(monkeypatch, tmp_path):
     """`install.sh` builds it into streamrip's own place, and nothing else is
     asked: the system path is not even looked at."""
-    tool = tmp_path / "streamrip"
-    tool.write_text("")
     monkeypatch.setattr(riptool, "SYSTEM", tmp_path / "system" / "streamrip")
     monkeypatch.setattr(riptool, "_home", lambda: tmp_path)
+    tool = tmp_path / f"streamrip-{riptool.UPSTREAM_VERSION}" / "streamrip"
+    tool.parent.mkdir()
+    tool.write_text("")
 
     assert riptool.path() == tool
 

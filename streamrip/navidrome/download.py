@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1545,10 +1546,23 @@ def _after_stopping(
     cancelled or failed.
     """
     track_ids = tuple(getattr(item, "track_ids", ()) or ())
-    if track_ids and any(
-        pipeline.downloaded(check.target.source, track_id) for track_id in track_ids
-    ):
-        return _after_tracks(pipeline, check, track_ids)
+    finished = [
+        track_id
+        for track_id in track_ids
+        if pipeline.downloaded(check.target.source, track_id)
+    ]
+    if finished:
+        outcome = _after_tracks(pipeline, check, track_ids)
+        if cancelled:
+            # What was fetched is kept. What was not was stopped, not failed:
+            # the record may not call a recording failed because the server was
+            # asked to close, and the per-recording lines say what each one was.
+            outcome["state"] = CANCELLED
+            outcome["detail"] = (
+                f"{len(finished)} of {len(track_ids)} track(s) downloaded; "
+                "the run was cancelled"
+            )
+        return outcome
     if cancelled:
         return _outcome(check.target, CANCELLED, "cancelled while it was downloading")
     return _outcome(
@@ -1654,7 +1668,12 @@ def write_check(directory: Path, view: dict) -> Path:
     except OSError as e:
         raise DownloadError(f"cannot create {target}: {e}") from e
     path = target / f"{selection_id}.json"
-    temporary = path.with_name(f".{path.name}.tmp")
+    # A name of its own: two writers of the same document -- the CLI and the
+    # browser rechecking one selection -- would otherwise open, truncate and
+    # move the same temporary file, and one would land the other's half.
+    fd, name = tempfile.mkstemp(dir=target, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)  # Windows moves no file that is still open
+    temporary = Path(name)
     try:
         with temporary.open("w", encoding="utf-8") as handle:
             json.dump(view, handle, ensure_ascii=False, indent=2)
@@ -1758,7 +1777,12 @@ def write(directory: Path, record: dict) -> Path:
     except OSError as e:
         raise DownloadError(f"cannot create {target}: {e}") from e
     path = target / f"{execution_id}.json"
-    temporary = path.with_name(f".{path.name}.tmp")
+    # A name of its own: two writers of the same document -- the CLI and the
+    # browser rechecking one selection -- would otherwise open, truncate and
+    # move the same temporary file, and one would land the other's half.
+    fd, name = tempfile.mkstemp(dir=target, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)  # Windows moves no file that is still open
+    temporary = Path(name)
     try:
         with temporary.open("w", encoding="utf-8") as handle:
             json.dump(record, handle, ensure_ascii=False, indent=2)

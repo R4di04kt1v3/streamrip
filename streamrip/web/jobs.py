@@ -107,6 +107,9 @@ class Job:
     started: float = field(default_factory=time.monotonic)
     phase_started: float = field(default_factory=time.monotonic)
     finished: float | None = None
+    # The thread running it, so a graceful shutdown can give it a bounded moment
+    # to finish writing what it was doing. Not part of what a page reads.
+    thread: threading.Thread | None = None
 
     def enter(self, phase: str, text: str | None = None):
         """Go on to `phase` (if not already there), saying `text`: a new step
@@ -292,8 +295,32 @@ class JobManager:
             over = [i for i, j in self._jobs.items() if j.status != "running"]
             for old in over[: max(len(self._jobs) - self._keep, 0)]:
                 del self._jobs[old]
-        threading.Thread(target=self._run, args=(job, work), daemon=True).start()
+        # Keep the thread: a clean stop waits on it (see `wait`).
+        thread = threading.Thread(target=self._run, args=(job, work), daemon=True)
+        job.thread = thread
+        thread.start()
         return job
+
+    def wait(self, timeout: float) -> bool:
+        """Wait up to `timeout` for the jobs still running to end.
+
+        A job writes what it holds after its work returns, on its own thread:
+        a cancellation is turned into an execution record there, and surviving a
+        clean stop is the point of that record. The server stops the runner
+        first and waits here, or the process would end and take a record it had
+        already worked out with it. Whether they all ended in time: a job that
+        will not end does not hold up the exit.
+        """
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            running = [
+                job.thread for job in self._jobs.values() if job.status == "running"
+            ]
+        for thread in running:
+            if thread is None or thread is threading.current_thread():
+                continue
+            thread.join(max(0.0, deadline - time.monotonic()))
+        return all(thread is None or not thread.is_alive() for thread in running)
 
     def _run(self, job: Job, work: Callable[[Job], str]):
         try:

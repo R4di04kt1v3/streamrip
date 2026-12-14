@@ -29,12 +29,18 @@ export const post = <T = { message: string }>(url: string, body: unknown = {}) =
 export interface About {
   name: string;
   version: string;
+  /** The downstream fork's name, empty in a stock build. */
+  fork: string;
+  revision: number;
+  /** The upstream release this build is based on. */
+  upstream_base: string;
+  is_fork: boolean;
   latest: string;
   release: string;
   repo: string;
-  /** `current`, `behind`, `ahead`, or `unknown` when the check failed. */
-  status: "current" | "behind" | "ahead" | "unknown";
-  /** The release's wheel, when the check found one to install. */
+  /** `current`, `behind`, `ahead`, `unknown`, or `off` when the check is disabled. */
+  status: "current" | "behind" | "ahead" | "unknown" | "off";
+  /** The release's wheel, when the check found one to install. Empty for a fork. */
   wheel: string;
   is_release: boolean;
   error: string;

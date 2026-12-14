@@ -9,6 +9,15 @@
 
   const status = $derived.by(() => {
     if (!about) return "";
+    if (about.status === "off") return "The update check is off (STREAMRIP_NO_UPDATE_CHECK).";
+    // A fork is told what upstream released, and that it is not for this build.
+    if (about.is_fork) {
+      if (about.status === "behind")
+        return `Upstream streamrip v${about.latest} is out. This is the ${about.fork} fork: upgrade it from its own releases, not with upstream's package.`;
+      if (about.status === "current") return "Upstream has released nothing newer than this build's base.";
+      if (about.status === "ahead") return "This build's base is ahead of upstream's newest release.";
+      return "Could not check for a newer upstream release.";
+    }
     if (about.status === "current") return "You are on the newest release.";
     if (about.status === "behind") return `A newer release is out: v${about.latest}.`;
     if (about.status === "ahead") return "This is a build ahead of the newest release.";
@@ -48,7 +57,13 @@
     <dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[9rem_1fr]">
       <dt class="text-muted">Version</dt>
       <dd class="font-medium">{about.version}</dd>
-      <dt class="text-muted">Newest release</dt>
+      {#if about.is_fork}
+        <dt class="text-muted">This build</dt>
+        <dd>the {about.fork} fork, revision {about.revision}</dd>
+        <dt class="text-muted">Upstream base</dt>
+        <dd>v{about.upstream_base}</dd>
+      {/if}
+      <dt class="text-muted">{about.is_fork ? "Newest upstream" : "Newest release"}</dt>
       <dd>
         {#if about.latest}
           <a class="link" href={about.release} target="_blank" rel="noreferrer">v{about.latest}</a>

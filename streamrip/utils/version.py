@@ -9,6 +9,7 @@ then the version in pyproject.toml on the default branch -- and never fatal.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import TYPE_CHECKING
 lazy import asyncio
@@ -31,6 +32,19 @@ OPENCOMMIT_HOST = "opencommit.eu"
 
 # Seconds the update check may take in all, whatever the network does.
 UPDATE_CHECK_TIMEOUT = 10
+
+# What `STREAMRIP_NO_UPDATE_CHECK` may say without turning the check off.
+_CHECK_ON = frozenset({"", "0", "false", "no"})
+
+
+def update_check_disabled() -> bool:
+    """Whether `STREAMRIP_NO_UPDATE_CHECK` turns the check off.
+
+    The command line reads the config as well (see `rip.cli`); this is the part
+    it and the web's About page share, so the page obeys the same switch and
+    makes no request at all when it is set.
+    """
+    return os.environ.get("STREAMRIP_NO_UPDATE_CHECK", "").lower() not in _CHECK_ON
 
 
 def version_tuple(version: str) -> tuple[int, ...]:

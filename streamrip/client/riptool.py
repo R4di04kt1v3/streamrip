@@ -70,14 +70,30 @@ def _home() -> Path:
     return base / "streamrip"
 
 
+def _tool_dir() -> Path:
+    """This release's own directory for the tool.
+
+    The tool speaks one streamrip release's protocol, so it is kept per release.
+    A single shared path would hand whichever version fetched first to every
+    other one: two installations of different versions — this fork and a stock
+    streamrip, or this fork after an upgrade — would take each other's binary
+    and never notice. The name is the upstream release this build is for, which
+    is the release the asset was attached to (see `RELEASES`).
+    """
+    return _home() / f"streamrip-{UPSTREAM_VERSION}"
+
+
 def locations() -> list[Path]:
     """Every place the tool may be, in the order they are asked."""
     for name in (OVERRIDE, *ALSO_READ):
         if override := os.environ.get(name):
             return [Path(override)]
-    # The third is where it lived when it was called by another name: an
-    # install from before then keeps working without fetching anything.
-    return [SYSTEM, _home() / "streamrip", _home() / "rip" / "rip"]
+    # The system-wide one is the container's own build; after it, only this
+    # release's directory. The flat `_home()/streamrip` and `_home()/rip/rip`
+    # paths upstream also reads are deliberately not asked: they belong to
+    # whichever version wrote them, and that is the binary this fork must not
+    # pick up. `STREAMRIP_TOOL` names one of those on purpose if wanted.
+    return [SYSTEM, _tool_dir() / "streamrip"]
 
 
 def path() -> Path | None:
@@ -92,7 +108,7 @@ def ensure(verify_ssl: bool = True) -> Path | None:
         return found
     if (name := ASSETS.get((sys.platform, platform.machine()))) is None:
         return None
-    target = _home() / "streamrip"
+    target = _tool_dir() / "streamrip"
     with _fetching:
         if not target.is_file():
             for base in RELEASES:

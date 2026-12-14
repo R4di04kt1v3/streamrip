@@ -24,6 +24,7 @@ from werkzeug.serving import make_server
 
 from ..config import APP_DIR
 from ..state import write_private
+from .runner import STOP_TIMEOUT
 
 STATE = APP_DIR / "web.json"
 LOG = APP_DIR / "web.log"
@@ -100,6 +101,11 @@ def serve(app: Flask, host: str, port: int):
         server.server_close()
         if runner := app.extensions.get("runner"):
             runner.stop()  # the download at Ctrl+C, cancelled and unwound
+        if jobs := app.extensions.get("jobs"):
+            # The cancelled run turns what it knows into an execution record
+            # after its work returns, on its own thread: give it, and every
+            # other job, a bounded moment to write that down.
+            jobs.wait(STOP_TIMEOUT)
         if _state().get("pid") == os.getpid():  # not one a later server wrote
             STATE.unlink(missing_ok=True)
         _quiet_logging()

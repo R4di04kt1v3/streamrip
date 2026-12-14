@@ -874,6 +874,27 @@ async def test_cancellation_during_the_download_keeps_what_was_done():
     assert record["targets"][0]["state"] == dl.CANCELLED
 
 
+async def test_cancellation_keeps_what_it_finished_and_calls_no_rest_failed():
+    """A release half downloaded when the server stops.
+
+    What arrived is kept and said so per recording; what never started is
+    `not_attempted`, not a failure, and the target is cancelled rather than
+    failed: the run did not break, it was stopped.
+    """
+    pipeline = StubPipeline(history={"al-1-1"}, raise_on_rip=asyncio.CancelledError())
+
+    record, _pipeline = await a_record(pipeline=pipeline)
+
+    target = record["targets"][0]
+    assert record["status"] == "cancelled"
+    assert target["state"] == dl.CANCELLED
+    assert target["detail"] == "1 of 2 track(s) downloaded; the run was cancelled"
+    assert [(track["id"], track["state"]) for track in target["tracks"]] == [
+        ("al-1-1", dl.DOWNLOADED),
+        ("al-1-2", dl.NOT_ATTEMPTED),
+    ]
+
+
 async def test_a_limit_leaves_the_rest_unattempted():
     prepared = await prepared_for(
         plan=a_plan(

@@ -28,6 +28,7 @@ import logging
 import os
 import re
 import secrets
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -388,7 +389,12 @@ def write(directory: Path, plan: dict) -> Path:
     except OSError as e:
         raise SelectionError(f"cannot create {target}: {e}") from e
     path = target / f"{selection_id}.json"
-    temporary = path.with_name(f".{path.name}.tmp")
+    # A name of its own: two writers of the same document -- the CLI and the
+    # browser rechecking one selection -- would otherwise open, truncate and
+    # move the same temporary file, and one would land the other's half.
+    fd, name = tempfile.mkstemp(dir=target, prefix=f".{path.name}.", suffix=".tmp")
+    os.close(fd)  # Windows moves no file that is still open
+    temporary = Path(name)
     try:
         with temporary.open("w", encoding="utf-8") as handle:
             json.dump(plan, handle, ensure_ascii=False, indent=2)

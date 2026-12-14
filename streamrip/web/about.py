@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 
-from .. import __version__
+from .. import FORK, FORK_REVISION, UPSTREAM_VERSION, __version__
 from ..utils.version import (
     GITHUB_HOST,
     OPENCOMMIT_HOST,
@@ -20,6 +20,7 @@ from ..utils.version import (
     is_newer_version,
     is_same_version,
     latest_streamrip_version,
+    update_check_disabled,
 )
 
 logger = logging.getLogger("streamrip")
@@ -56,8 +57,39 @@ class _Cache:
 _cache = _Cache()
 
 
+def _identity() -> dict[str, object]:
+    """This build, named for what it is: the fork, its revision, its base.
+
+    The same three values `streamrip --version` and the command line's update
+    notice are built from, so the page cannot describe a different build from
+    the one installed.
+    """
+    return {
+        "name": "streamrip",
+        "version": __version__,
+        "fork": FORK,
+        "revision": FORK_REVISION,
+        "upstream_base": UPSTREAM_VERSION,
+        "is_fork": bool(FORK),
+    }
+
+
 def about(*, fresh: bool = False) -> dict[str, object]:
     """The page's whole answer: this build, the newest release, and the order."""
+    identity = _identity()
+    if update_check_disabled():
+        # The switch is honoured here too: a page that made the request anyway
+        # would report a newer release on an installation told not to ask.
+        return {
+            **identity,
+            "latest": "",
+            "release": REPO,
+            "repo": REPO,
+            "wheel": "",
+            "is_release": False,
+            "status": "off",
+            "error": "",
+        }
     found, error = _cache.read(fresh=fresh)
     tag, is_release, host = "", False, GITHUB_HOST
     wheel = None
@@ -72,12 +104,14 @@ def about(*, fresh: bool = False) -> dict[str, object]:
     else:
         status = "ahead"
     return {
-        "name": "streamrip",
-        "version": __version__,
+        **identity,
         "latest": tag,
         "release": f"https://{host}/{REPOSITORY}/releases/tag/v{tag}" if tag else REPO,
         "repo": REPO,
-        "wheel": wheel or "",
+        # A fork never offers upstream's wheel: installing it would replace
+        # this build with one that has none of the integration. Its own releases
+        # are where its upgrades come from, as the command line says.
+        "wheel": "" if identity["is_fork"] else (wheel or ""),
         "is_release": is_release,
         "status": status,
         "error": error,
