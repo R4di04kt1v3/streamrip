@@ -1,11 +1,12 @@
 """Spotify: the track lists, tags and covers, and the audio.
 
 The track lists, tags and covers come from Spotify's Web API. The audio comes
-from one of two backends (the config's `backend`): "spotify" is Spotify's own
-audio through its official client (Soloist, see `soloist`), at the account's
-quality; "youtube" finds the same recording on YouTube Music (see `ytmusic`) for yt-dlp to
-download, the way spotDL does. A track the Spotify backend cannot serve is
-routed to YouTube Music either way.
+from one of three backends (the config's `backend`): "soloist" is Spotify's
+own lossless audio, played and recorded through Soloist (see `soloist`), at
+the account's quality; "direct" is the same lossless audio, from a decoder
+of your own (see `direct`); and "youtube" finds the same recording on
+YouTube Music (see `ytmusic`) for yt-dlp to download, the way spotDL does. A
+track a lossless backend cannot serve is routed to YouTube Music.
 
 The login is the user's own app from the developer dashboard, whose owner
 must have Premium (a rule since February 2026), logged in with OAuth and PKCE
@@ -40,10 +41,12 @@ from ..exceptions import (
 )
 from .audio_match import MatchTrack
 from .client import Client
-from .downloadable import SoloistDownloadable, YtDlpDownloadable
+from .downloadable import LosslessDownloadable, YtDlpDownloadable
 from .ytmusic import YouTubeMusicMatcher
 lazy from ..config import Config
+lazy from ..rip.spotify_login import pair_desktop
 lazy from . import soloist
+lazy from .direct import DirectBackend
 
 logger = logging.getLogger("streamrip")
 
@@ -435,8 +438,8 @@ def _token_from(payload: dict) -> Token:
 
 class SpotifyClient(Client):
     """Spotify: the user's own Spotify app; the audio from Spotify itself
-    (the `spotify` backend, through its official client) or a
-    YouTube Music match (the `youtube` one)."""
+    (the `soloist` or `direct` backends) or a YouTube Music match (the
+    `youtube` one)."""
 
     source = "spotify"
     # A 429 is the app's rate limit: wait as Spotify says, once, then say so.
@@ -448,15 +451,23 @@ class SpotifyClient(Client):
         # Track responses by id: a playlist already carries its tracks in full,
         # and a track is fetched once for its tags and once for its audio.
         self._tracks: dict[str, dict] = {}
-        # The Soloist backend this process uses for Spotify's own audio,
-        # or None: built on first use; it keeps nothing open between runs.
+        # This process's lossless backends, or None: the one the config chose,
+        # built on first use; it keeps nothing open between runs. At most one
+        # of the two is ever the one on, so these are not in conflict.
         self._soloist_backend = None
+        self._direct_backend = None
+
+    def _lossless(self):
+        """This process's lossless backend, if one is the one the config chose:
+        the direct decoder, else Soloist. None when the audio comes from
+        YouTube Music."""
+        return self.direct_backend or self.soloist_backend
 
     @property
     def container(self) -> str:
         """The container the downloaded audio ends up in, as albums name it:
         FLAC when Spotify's own audio is on, else what the YouTube download is."""
-        if self.soloist_backend is not None:
+        if self._lossless() is not None:
             return "FLAC"
         return "MP3" if self.config.audio_format.lower() == "mp3" else "AAC"
 
@@ -464,11 +475,11 @@ class SpotifyClient(Client):
         """What an album's files are, for its folder name and labels: the
         container, and for Spotify's own audio its bit depth and rate (a YouTube
         download has none to name)."""
-        if self.soloist_backend is None:
+        if self._lossless() is None:
             return {"container": self.container}
         return {"container": "FLAC", "bit_depth": 24, "sampling_rate": 44.1}
 
-    # --- Spotify's own audio (the `spotify` backend) ---------------------------
+    # --- Spotify's own audio (the `soloist` and `direct` backends) -----------
 
     @property
     def soloist_backend(self):
@@ -477,7 +488,7 @@ class SpotifyClient(Client):
         container), and then the audio goes to
         YouTube Music instead."""
         c = self.config
-        if c.backend != "spotify" or not c.soloist_api_key:
+        if c.backend != "soloist" or not c.soloist_api_key:
             return None
         if self._soloist_backend is None:
             backend = soloist.SoloistBackend(c)
@@ -485,6 +496,30 @@ class SpotifyClient(Client):
                 return None
             self._soloist_backend = backend
         return self._soloist_backend
+
+    @property
+    def direct_backend(self):
+        """This client's direct backend, or None: the backend off, or its
+        tool not on this machine yet. It needs no pairing: the desktop role's
+        login is part of its own state."""
+        c = self.config
+        if c.backend != "direct":
+            return None
+        if self._direct_backend is None:
+            self._direct_backend = DirectBackend(
+                c,
+                self._direct_token,
+                save=lambda **values: self.global_config.update_logins(
+                    "spotify", values
+                ),
+            )
+        if not self._direct_backend.supported:
+            return None  # without the tool the audio is YouTube Music's
+        return self._direct_backend
+
+    def _direct_token(self) -> str:
+        """A fresh web-api token, for the parts of the service that take it."""
+        return login_token(self.global_config).access_token
 
     async def pair_soloist(self, api_key: str) -> str:
         """Pair the Soloist device once, and keep its API key in the config.
@@ -498,7 +533,7 @@ class SpotifyClient(Client):
         self._soloist_backend = None
         backend = self.soloist_backend
         if backend is None:
-            if api_key and self.config.backend == "spotify":
+            if api_key and self.config.backend == "soloist":
                 raise AuthenticationError(
                     "This computer cannot do Spotify's own audio: that needs "
                     "Linux with PipeWire or PulseAudio (a container has neither)."
@@ -522,8 +557,8 @@ class SpotifyClient(Client):
     @property
     def paced(self) -> bool:
         """The pace and the hourly line are for files that come fast: YouTube
-        Music's. Spotify's own audio plays as long as it lasts, one track at a
-        time, so it keeps none. A CDN backend would be paced again."""
+        Music's, and the direct decoder's fetch. Soloist plays a track as
+        long as it lasts, one at a time, so it keeps none."""
         backend = self.soloist_backend
         # Not paired yet (or never): every track comes from YouTube Music.
         return backend is None or not backend.paired()
@@ -607,6 +642,12 @@ class SpotifyClient(Client):
             ) from e
         save_login(self.global_config, token)
         self.logged_in = True
+        # The desktop role too, when the direct backend wants it: its service
+        # takes no other login, and a login is the natural moment to pair it.
+        if self.config.backend == "direct":
+            await asyncio.to_thread(
+                pair_desktop, self.global_config, lambda message: print(message)
+            )
 
     async def _fresh_token(self, stale: str | None = None) -> str:
         """An access token that works. `stale` is one that was just rejected.
@@ -793,6 +834,7 @@ class SpotifyClient(Client):
         media_type: str,
         query: str,
         limit: int = 50,
+        *,
         offset: int = 0,
     ) -> list[dict]:
         """Search results as pages of {"items": [...]}, in the shape of the menu."""
@@ -817,21 +859,23 @@ class SpotifyClient(Client):
     # --- audio -------------------------------------------------------------
 
     async def get_downloadable(self, item_id: str, quality: int):
-        """The audio of a track: from Spotify itself where the backend is
-        `spotify` (through its official client), else its best match on YouTube Music, for yt-dlp."""
+        """The audio of a track: Spotify's own lossless where a lossless backend
+        is on (its `direct` decoder, else Soloist), else its best match on
+        YouTube Music, for yt-dlp."""
         track = await self._get_track(plain_id(item_id))
-        # The backend remembers the tracks Spotify refused to play; those go
-        # straight to YouTube Music, even mid-run.
-        if (backend := self.soloist_backend) is not None and plain_id(
-            item_id
-        ) not in backend.refused:
-            # The audio is what Spotify plays for the account, whatever
-            # audio_format is; it ends up FLAC: stamp the album's quality
-            # bracket so the folder name says so.
-            track.setdefault("album", {})["container"] = "FLAC"
-            return SoloistDownloadable(
-                backend, plain_id(item_id), track.get("duration_ms") or 0, self.source
-            )
+        track_id = plain_id(item_id)
+        # A lossless backend remembers the tracks it refused; those go straight
+        # to YouTube Music, even mid-run. Only one of the two is ever the one
+        # on (the config's choice), so the order here decides nothing.
+        for backend in (self.direct_backend, self.soloist_backend):
+            if backend is not None and track_id not in backend.refused:
+                # The audio is what Spotify gives the account, whatever
+                # audio_format is; it ends up FLAC: stamp the album's quality
+                # bracket so the folder name says so.
+                track.setdefault("album", {})["container"] = "FLAC"
+                return LosslessDownloadable(
+                    backend, track_id, track.get("duration_ms") or 0, self.source
+                )
         return await self._youtube_downloadable(track)
 
     async def youtube_downloadable(self, item_id: str):

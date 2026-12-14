@@ -9,11 +9,9 @@
 [![Mirror: opencommit.eu](https://img.shields.io/badge/mirror-opencommit.eu-blue)](https://opencommit.eu/Stensel8/streamrip)
 [![Mirror: codetrunk.eu](https://img.shields.io/badge/mirror-codetrunk.eu-blue)](https://repos.codetrunk.eu/Stensel8/streamrip)
 
-**Keep the music you pay for. Take your playlists with you.**
+**Your music library, wherever you go.**
 
-streamrip downloads from Qobuz, Tidal, Deezer, SoundCloud and Spotify, and moves
-your playlists between Spotify, Tidal and CSV. From the command line or in your
-browser.
+streamrip helps you transfer and organize your playlists between streaming services and CSV files. Use it from the command line or in your browser. Its goal is to make managing your music easy, with high-quality downloads and accurate tags for the music you enjoy. This solves the problem of losing access to your music when a service raises its prices, drops your favorite album, or goes out of business. It also helps you move your playlists between services, so you can take your music with you.
 
 > [!IMPORTANT]
 > **This is a personal fork of Streamrip, `streamrip-navidrome`.** It was
@@ -36,7 +34,7 @@ browser.
 > [This fork](#this-fork-streamrip-navidrome) install this project instead.
 >
 > - Releases: **[gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases](https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases)**
-> - Version: upstream's release plus this fork's revision, `2.8.4+navidrome.6`.
+> - Version: upstream's release plus this fork's revision, `2.8.6+navidrome.1`.
 >   `streamrip-navidrome --version` prints it, so an installation of the original
 >   and one of this fork are never confused.
 > - Your own state, separate from a stock install:
@@ -80,7 +78,7 @@ SoundCloud and Spotify, the playlist tools, the container image, the Nix flake â
 are inherited from upstream and work as upstream documents them.
 
 > [!IMPORTANT]
-> GitHub has taken repositories down before, so streamrip lives in three places.
+> GitHub has been very unreliable lately, so streamrip lives in three places.
 > Bookmark them:
 > - **[opencommit.eu/Stensel8/streamrip](https://opencommit.eu/Stensel8/streamrip)**
 >   is the main one. Development and dependency updates happen there.
@@ -91,10 +89,7 @@ are inherited from upstream and work as upstream documents them.
 
 > [!NOTE]
 > This is a fork of [nathom/streamrip](https://github.com/nathom/streamrip) that
-> I keep working and up to date ([what changed](CHANGELOG.md)). It needs the
-> latest stable Python. Streaming services change their APIs without warning,
-> so things do break now and then. Issues and pull requests go to
-> opencommit.eu: the other two are copies.
+> I keep working and up to date. It contains fixes and improvements on top of upstream.
 
 > [!CAUTION]
 > `pip install streamrip`, the AUR package and `brew install streamrip` all
@@ -164,9 +159,9 @@ and installs **beside** an existing streamrip rather than over it:
 
 ```console
 $ pipx install --python 3.15 --suffix=-navidrome \
-    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.4+navidrome.6/streamrip-2.8.4+navidrome.6-py3-none-any.whl"
+    "https://gitea.jtrapero.eu.org/R4di04kt1v3/streamrip-navidrome/releases/download/v2.8.6+navidrome.1/streamrip-2.8.6+navidrome.1-py3-none-any.whl"
 $ streamrip-navidrome --version
-streamrip-navidrome, version 2.8.4+navidrome.6
+streamrip-navidrome, version 2.8.6+navidrome.1
 ```
 
 It needs Python 3.15 and ffmpeg (the wheel bundles one when the system has
@@ -323,6 +318,7 @@ of `streamrip web`.
 
 - [Playlists](docs/playlists.md): transfer, export, import and download your playlists and liked songs
 - [Web interface](docs/web.md): what it does, and why it should only run on your own machine
+- [Backends](docs/backends.md): the one surface Qobuz, Tidal, Deezer, Spotify and SoundCloud share
 - [Spotify](docs/spotify.md): how to log in, what works, and where the audio comes from
 - [CSV lists](docs/csv-lists.md): download a list from streamrip, Exportify or a spreadsheet
 - [Lyrics](docs/lyrics.md): where they come from and how to turn the lookup off
@@ -339,6 +335,11 @@ request against `dev` on opencommit.eu. Tests that need a real browser are skipp
 isn't one. CI skips the login and session tests. [checks/](checks/README.md)
 lets you run those yourself, along with the real-account checks and everything
 CI does.
+
+`tests/test_no_duplication.py` fails when the same function body appears twice
+(ignoring the names and constants a copy-paste changes, and ignoring anything
+shorter than eight lines). Share the part the two have in common, or add the
+pair to that file's `ALLOWED` with the reason it stays separate.
 
 ## Acknowledgements
 

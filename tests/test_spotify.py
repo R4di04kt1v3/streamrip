@@ -20,7 +20,11 @@ from aiohttp import web
 
 from streamrip.client import spotify as spotify_module
 from streamrip.client.audio_match import MatchTrack
-from streamrip.client.downloadable import YtDlpDownloadable
+from streamrip.client.direct import DirectBackend
+from streamrip.client.downloadable import (
+    LosslessDownloadable,
+    YtDlpDownloadable,
+)
 from streamrip.client.spotify import (
     PLAYLIST_NOT_READABLE,
     SpotifyAPIError,
@@ -51,6 +55,8 @@ from streamrip.rip.spotify_login import (
     SpotifyLoginError,
     capture_code,
     code_from_redirect_url,
+    desktop_token,
+    pair_desktop,
 )
 from streamrip.sync.auth import ConfigTokenStore, StoredToken
 from streamrip.sync.providers.spotify import SpotifyOAuth
@@ -680,6 +686,36 @@ async def test_a_track_without_a_match_cannot_be_downloaded(make_client, spotify
         await client.get_downloadable(TRACK, 0)
 
 
+async def test_the_direct_backends_audio_is_lossless_when_the_tool_is_built(
+    make_client, spotify, monkeypatch
+):
+    """The tool is what makes the backend: with it built, the audio is
+    Spotify's own, not YouTube Music's."""
+    spotify.on("GET", f"/v1/tracks/{TRACK}", track_obj())
+    monkeypatch.setattr(DirectBackend, "supported", property(lambda self: True))
+    client = make_client(backend="direct")
+
+    found = await client.get_downloadable(TRACK, 0)
+
+    assert isinstance(found, LosslessDownloadable)
+
+
+async def test_without_the_direct_tool_the_audio_is_youtube_music(
+    make_client, spotify, monkeypatch
+):
+    """No Go at the install, or the build failed: the backend is off, and
+    the audio goes to YouTube Music."""
+    spotify.on("GET", f"/v1/tracks/{TRACK}", track_obj())
+    monkeypatch.setattr(DirectBackend, "supported", property(lambda self: False))
+    client = make_client(backend="direct")
+    found = AudioMatch(MatchTrack("Sneaky Snitch", video_id="vid123"), 0.97)
+    client.matcher = SimpleNamespace(find=AsyncMock(return_value=found))
+
+    downloadable = await client.get_downloadable(TRACK, 0)
+
+    assert isinstance(downloadable, YtDlpDownloadable)
+
+
 # Spotify's responses as tags
 
 ID = "4uLU6hMCjMI75M1A2tKUQC"
@@ -841,6 +877,52 @@ def test_spotify_credentials_are_written_when_the_config_is_saved(tmp_path):
     assert "client_id" not in tomlkit.parse(path.read_text())["spotify"]
 
 
+@pytest.mark.parametrize("screen", [True, False], ids=["with a screen", "without one"])
+def test_a_desktop_pairing_is_kept_once_it_is_done(tmp_path, monkeypatch, screen):
+    """A pairing that leaves no trace in state.toml is one the direct
+    backend cannot refresh: it is saved as it happens.
+
+    A machine with no screen pairs all the same: the code is printed instead
+    of opened, which is why this is asked here rather than left to whichever
+    machine runs the tests.
+    """
+    path = tmp_path / "config.toml"
+    set_user_defaults(path)
+    answers = [
+        (
+            200,
+            {
+                "device_code": "d",
+                "interval": 1,
+                "expires_in": 120,
+                "verification_url": "https://x",
+                "user_code": "CODE",
+            },
+        ),
+        (200, {"access_token": "a", "refresh_token": "r", "expires_in": 3600}),
+    ]
+    monkeypatch.setattr(
+        spotify_login,
+        "_device_post",
+        lambda url, fields, timeout=25: answers.pop(0),
+    )
+    opened: list[str] = []
+    said: list[str] = []
+    monkeypatch.setattr(spotify_login, "has_screen", lambda: screen)
+    monkeypatch.setattr(spotify_login, "open_login_link", opened.append)
+    with Config(path) as config:
+        pair_desktop(config, say=said.append)
+    # The desktop role is a second login: with a screen it opens in the browser
+    # carrying the code, so the user does not have to retype it.
+    if screen:
+        assert opened == ["https://x?user_code=CODE"]
+    assert "CODE" in " ".join(said)
+    state = tomlkit.parse((tmp_path / "state.toml").read_text())["spotify"]
+    assert state["desktop_access_token"] == "a"
+    assert state["desktop_refresh_token"] == "r"
+    assert int(state["desktop_token_expiry"]) > time.time()
+
+
 @pytest.fixture
 def prompter(monkeypatch):
     """A prompter with a saved app, a quiet console and a client that only
@@ -870,7 +952,7 @@ async def test_the_client_id_of_an_app_is_asked_when_it_is_not_saved(
     prompter, monkeypatch
 ):
     prompter.config.session.spotify.client_id = ""
-    monkeypatch.setattr(prompter_module, "_open_login_link", lambda url: None)
+    monkeypatch.setattr(prompter_module, "open_login_link", lambda url: None)
     ask_with(monkeypatch, "  my-client-id  ", "2", PASTED)
 
     await prompter.prompt_and_login()
@@ -882,7 +964,7 @@ async def test_the_client_id_of_an_app_is_asked_when_it_is_not_saved(
 @pytest.mark.login
 async def test_the_browser_login_catches_the_code_itself(prompter, monkeypatch):
     opened = []
-    monkeypatch.setattr(prompter_module, "_open_login_link", opened.append)
+    monkeypatch.setattr(prompter_module, "open_login_link", opened.append)
     questions = ask_with(monkeypatch, "1")
     monkeypatch.setattr(
         prompter_module,
@@ -1078,3 +1160,40 @@ async def test_a_cancelled_login_lets_go_of_the_port(monkeypatch):
             await asyncio.sleep(0.1)
     else:
         raise AssertionError("the port is still taken 3 seconds after Ctrl-C")
+
+
+# --- the desktop role's token -------------------------------------------------
+
+
+def test_a_fresh_desktop_token_is_used_as_it_is():
+    spotify = Config.defaults().session.spotify
+    spotify.desktop_access_token = "DESKTOP-1"
+    spotify.desktop_token_expiry = str(int(time.time()) + 3600)
+
+    assert desktop_token(spotify) == "DESKTOP-1"
+
+
+def test_a_stale_desktop_token_refreshes_and_saves(monkeypatch):
+    spotify = Config.defaults().session.spotify
+    spotify.desktop_access_token = "DESKTOP-1"
+    spotify.desktop_token_expiry = "1"
+    spotify.desktop_refresh_token = "REFRESH-1"
+    saved = []
+
+    def fake_post(url, fields, timeout=25):
+        assert fields["grant_type"] == "refresh_token"
+        return 200, {"access_token": "DESKTOP-2", "expires_in": 3600}
+
+    monkeypatch.setattr("streamrip.rip.spotify_login._device_post", fake_post)
+    assert desktop_token(spotify, lambda **values: saved.append(values)) == "DESKTOP-2"
+    assert spotify.desktop_access_token == "DESKTOP-2"
+    assert saved[0]["desktop_access_token"] == "DESKTOP-2"
+
+
+def test_without_a_desktop_login_the_token_is_refused_with_a_hint():
+    spotify = Config.defaults().session.spotify
+    spotify.desktop_access_token = ""
+    spotify.desktop_refresh_token = ""
+
+    with pytest.raises(NonStreamableError, match="login spotify"):
+        desktop_token(spotify)

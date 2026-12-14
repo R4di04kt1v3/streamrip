@@ -17,7 +17,7 @@ streamrip_path="$venv_path/bin/streamrip"
 
 # uv's installer: its release, and the sha256 it must have (Patchbot keeps both
 # current). A changed file is not run.
-UV_INSTALLER=0.13.12@sha256:7652f135d4710dcc40f4b243598d94a72b4f13bad3115ce560d66240fb6681a5
+UV_INSTALLER=0.13.15@sha256:5a0906a450d34d1fe2a5436538ca85129d0bd906a358aad064e0a4936ea4c277
 
 if ! command -v uv >/dev/null 2>&1; then
     echo "uv not found, installing it (see https://docs.astral.sh/uv/)..."
@@ -48,6 +48,20 @@ else
 fi
 # QuickJS-ng, which yt-dlp reads YouTube with: fetched now, not at the first download.
 echo "QuickJS-ng: $("$venv_path/bin/python" -c 'from streamrip.client.quickjs import quickjs; print(quickjs() or "could not be fetched")')"
+# The direct backend's tool: built now, when Go is around, so nothing has to
+# be fetched later. Without it streamrip fetches this release's build on the
+# first direct track.
+tool_dir="$HOME/.local/share/streamrip"
+if command -v go >/dev/null 2>&1; then
+    mkdir -p "$tool_dir"
+    if (cd "$script_dir/streamrip/client/rip" && GOTOOLCHAIN=go1.27.5 go build -trimpath -ldflags="-s -w" -o "$tool_dir/streamrip" ./cmd/streamrip); then
+        echo "The direct tool: $tool_dir/streamrip"
+    else
+        echo "The direct tool: the build failed -- the first direct track fetches it then"
+    fi
+else
+    echo "The direct tool: not built (no Go found) -- the first direct track fetches it then"
+fi
 echo
 # A script run via `bash` or `curl | bash` executes in a child process, so it
 # cannot activate a venv in the shell you're typing into -- that one command

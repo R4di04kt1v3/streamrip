@@ -49,7 +49,7 @@ RUN set -eux; \
 # --- build: Python from uv and streamrip with its packages ---
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
 
 # strip, for the packages below. A layer of its own: a change to streamrip's
 # code doesn't fetch Debian's package lists again.
@@ -100,7 +100,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # --- the image: distroless, so no shell and no apt; Patchbot keeps the digest current ---
-FROM gcr.io/distroless/cc-debian13:latest@sha256:e8343d4a7da8bb210df0c3ea29de38bbadbba6c773bed0cd8bde506fca3a5c44
+FROM gcr.io/distroless/cc-debian13:latest@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 
 LABEL org.opencontainers.image.title="streamrip" \
       org.opencontainers.image.description="Keep the music you pay for. Take your playlists with you. streamrip downloads from Qobuz, Tidal, Deezer, SoundCloud and Spotify, and moves your playlists between Spotify, Tidal and CSV." \

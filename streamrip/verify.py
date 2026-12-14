@@ -17,6 +17,7 @@ from .exceptions import (
 )
 from .sync.errors import ApiError, NotLoggedInError, QuotaExceededError
 lazy from .client import DeezerClient, QobuzClient, SoundcloudClient, TidalClient
+lazy from .client.direct import tool_ready
 lazy from .client.soloist import SoloistBackend
 lazy from .config import Config
 lazy from .sync.http import ApiClient
@@ -63,11 +64,30 @@ def describe(source: str, plan: str, best: int | None) -> tuple[str, str]:
     return "", ""
 
 
-def _spotify_files(config: Config) -> str:
-    """What a Spotify link gives: Spotify's own audio when it is set up."""
+def _spotify_hint(config: Config) -> str:
+    """What to know of Spotify's own audio, though the login works: a backend
+    that asks for key material, and a tool, streamrip does not come built
+    with everywhere."""
     c = config.session.spotify
-    backend = SoloistBackend(c)
-    if c.backend == "spotify" and c.soloist_api_key and backend.paired():
+    if c.backend == "direct" and not tool_ready():
+        return (
+            "the direct backend is on, but its tool is not here yet: the first "
+            "track fetches it once (install.sh builds it instead when it finds "
+            "Go)"
+        )
+    if c.backend == "soloist" and c.soloist_api_key and not SoloistBackend(c).paired():
+        return "the Soloist pairing is gone: streamrip login spotify pairs it again"
+    return ""
+
+
+def _spotify_files(config: Config) -> str:
+    """What a Spotify link gives: Spotify's own lossless when a lossless
+    backend is set up."""
+    c = config.session.spotify
+    lossless = (c.backend == "direct" and tool_ready()) or (
+        c.backend == "soloist" and c.soloist_api_key and SoloistBackend(c).paired()
+    )
+    if lossless:
         return "FLAC up to 24-bit/44.1 kHz"  # what streamrip makes of it
     return "AAC or MP3 (from YouTube Music)"
 
@@ -144,7 +164,7 @@ async def _spotify_check(config: Config) -> tuple[str, str, str, str]:
         kind = "" if not product else "Free" if product == "Free" else "Paid"
         return (
             ", ".join(filter(None, (product, name))),
-            "",
+            _spotify_hint(config),
             kind,
             _spotify_files(config),
         )

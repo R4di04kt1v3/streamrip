@@ -12,7 +12,7 @@ what a scan does, what may be downloaded — is in [navidrome.md](navidrome.md).
 | Distribution name in the metadata | **`streamrip`** (upstream's, unchanged) |
 | Python module | **`streamrip`** (upstream's, unchanged) |
 | Executable | `streamrip` in the wheel; **`streamrip-navidrome`** once installed with `pipx --suffix=-navidrome` |
-| Version | upstream's release + this fork's revision: `2.8.4+navidrome.6` |
+| Version | upstream's release + this fork's revision: `2.8.6+navidrome.1` |
 | Application directory | `~/.config/streamrip-navidrome/` (never `~/.config/streamrip/`) |
 | Licence | AGPL-3.0-only AND GPL-3.0-only, upstream's notices kept |
 
@@ -25,16 +25,16 @@ written).
 
 ## Versioning
 
-`2.8.4+navidrome.6` is PEP 440: the public version `2.8.4` is the upstream
-release this fork is built on, and the local part `+navidrome.6` is this fork's
+`2.8.6+navidrome.1` is PEP 440: the public version `2.8.6` is the upstream
+release this fork is built on, and the local part `+navidrome.1` is this fork's
 revision of it.
 
 | Question | Where the answer is |
 | --- | --- |
 | Upstream version | `UPSTREAM_VERSION` in `streamrip/__init__.py` |
 | Fork revision | `FORK_REVISION` (and `FORK`) in the same file |
-| Upstream commit | the `dev` merge this branch was cut from (`git log --oneline dev -1`) |
-| Release tag | the same string as the version: `v2.8.4+navidrome.6` |
+| Upstream commit | the tagged release this branch is built on (`git log --oneline v2.8.6 -1`), not `dev`'s tip |
+| Release tag | the same string as the version: `v2.8.6+navidrome.1` |
 | What is installed | `streamrip-navidrome --version` |
 
 The two places a version lives — `pyproject.toml` and `__version__` — must agree;
@@ -213,7 +213,7 @@ different version of the same distribution is already installed under a suffix.)
 Rolling back is installing the older wheel:
 
 ```console
-$ pipx install --suffix=-navidrome --force ./streamrip-2.8.4+navidrome.5-py3-none-any.whl  # the release before this one
+$ pipx install --suffix=-navidrome --force ./streamrip-2.8.4+navidrome.6-py3-none-any.whl  # the release before this one
 ```
 
 Two things a rollback cannot undo by itself: a report or selection written by a
@@ -585,18 +585,34 @@ checks with `sha256sum -c SHA256SUMS`.
 ## Updating from upstream, and publishing the next release
 
 The branch `navidrome` carries this fork; `dev` tracks upstream. A new upstream
-release is a merge, not a rewrite:
+release is a merge, not a rewrite. Merge the **tagged release**, not `dev`'s
+tip: between releases `dev` carries commits upstream has not published, and a
+version that names a release must be that release. Check what is unreleased
+before choosing:
 
 ```console
-# 1. bring the clean dev branch level with upstream
-$ git fetch upstream
-$ git checkout dev && git merge --ff-only upstream/dev
-$ git push origin dev
+# 1. fetch, and see which release is newest and what dev has past it
+$ git fetch upstream --tags
+$ git tag --list 'v2.8.*' --sort=-v:refname | head -3
+$ git log --oneline "v2.8.6^{}..upstream/dev"          # unreleased: keep it out
 
-# 2. merge it into this fork, and resolve the few shared files
+# 2. keep the upstream-tracking branch clean, then merge the release
+$ git checkout dev && git merge --ff-only upstream/dev
 $ git checkout navidrome
-$ git merge dev
+$ git checkout -b sync/2.8.6
+$ git merge --no-ff "v2.8.6^{}"                        # the release commit, not dev
 ```
+
+Two files needed a downstream change that a plain conflict resolution does not
+show, because they merged cleanly:
+
+- `client/riptool.py` builds the URL it fetches the direct backend's Go program
+  from. Upstream used `__version__`, which here is `2.8.6+navidrome.1` and names
+  no tag: it must name `UPSTREAM_VERSION`. `tests/test_navidrome_upstream_compat.py`
+  holds that down.
+- `tests/test_no_duplication.py` is a new upstream guard. This fork's three
+  document stores (reports, plans, execution records) share one read/write shape
+  on purpose; they are named in its `ALLOWED` list, with the reason.
 
 Conflicts come from the places this fork deliberately touches: `rip/cli.py` (the
 `navidrome` command group), `web/__init__.py` (two blueprints), `web/jobs.py`

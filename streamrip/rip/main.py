@@ -36,7 +36,7 @@ from ..media import (
     pending_item,
     remove_artwork_tempdirs,
 )
-from ..media.media import resolve_or_none
+from ..media.media import log_failure, resolve_or_none
 from ..metadata import SearchResults
 from ..progress import clear_progress, clear_screen, show_load
 from ..utils.ffmpeg_utils import require_ffmpeg
@@ -247,7 +247,7 @@ class Main:
         try:
             return await parsed.into_pending(client, self.config, self.database)
         except Exception as e:
-            logger.error("Error with %s: %s: %s", url, type(e).__name__, e)
+            log_failure("with", e, url)
             return None
 
     async def get_logged_in_client(self, source: str):
@@ -318,7 +318,9 @@ class Main:
         # audio is YouTube Music's, whatever `backend` says.
         backend = None
         if source == "spotify":
-            backend = "spotify" if client.soloist_backend else "youtube"
+            # A lossless backend, whichever it is, keeps the audio Spotify's own;
+            # otherwise it is YouTube Music's, and the notice says so.
+            backend = "spotify" if client._lossless() else "youtube"
         if (notice := notice_for(source, backend)) is not None:
             console.print(notice)
 
@@ -393,7 +395,7 @@ class Main:
             try:
                 await item.rip()
             except Exception as e:
-                logger.error("Error processing media item: %s: %s", type(e).__name__, e)
+                log_failure("processing media item", e)
                 failed_items += 1
 
         show_load(None, bars)

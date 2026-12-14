@@ -1,0 +1,158 @@
+"""The direct backend: Spotify's own lossless audio, straight from the source.
+
+Where the `soloist` backend plays a track on a sound server and records what
+comes out, the `direct` backend takes the track's file from Spotify's own
+service and turns it into the track's FLAC with the user's key material.
+
+The work itself is one small tool the installer builds (`client/rip`, in Go):
+streamrip hands it the track, the login and the key material, and it takes
+the file and finishes it in one pass, reporting its progress as it goes. The
+tables it works from, and the key material it has worked out, are its own,
+so it needs nothing beside it. Without the tool -- no Go at the install --
+the backend is off, and the audio is YouTube Music's.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import time
+from pathlib import Path
+lazy from collections.abc import Callable
+
+from streamrip.exceptions import NonStreamableError
+
+from . import riptool
+lazy from ..rip.spotify_login import desktop_token
+lazy from .downloadable import flac_estimate
+
+
+def tool_ready() -> bool:
+    """Whether the tool is on this machine, in any place it may be: built by
+    the installer, put there by a package, or fetched once by `riptool`."""
+    return riptool.path() is not None
+
+
+class DirectBackend:
+    """The direct audio for this process: the key material the config names,
+    and the tool that takes and finishes each track."""
+
+    def __init__(
+        self, config, token: Callable[[], str], *, deadline_for=None, save=None
+    ):
+        # The config's [spotify] section: the desktop login is read from it.
+        self.config = config
+        # A fresh web-api token, when one is due: what the service's own
+        # requests fall back to when the desktop role is not logged in.
+        self.token = token
+        # Keeps a refreshed desktop login in place (state.toml), when the
+        # whole config is at hand; without it the refresh lives this run.
+        self._save = save or (lambda **values: None)
+        # Track ids this process already refused: asking again is not on.
+        self.refused: set[str] = set()
+        # One track at a time, like the soloist backend: the lossless
+        # endpoints answer one capture's worth at a time.
+        self.turn = asyncio.Lock()
+        # One track at a time.
+        self.deadline_for = deadline_for
+        self._deadline: float | None = None
+
+    @property
+    def supported(self) -> bool:
+        """Whether the tool the installer builds is there."""
+        return tool_ready()
+
+    def paired(self) -> bool:
+        """Always: there is nothing to pair. Whether the tool actually works
+        is per-track knowledge."""
+        return True
+
+    def estimate_size(self, duration_s: float) -> int:
+        return flac_estimate(duration_s)
+
+    def capture(self, uri, duration_s, out_path, report, stop=None) -> None:
+        """Take `uri` and write its FLAC at out_path."""
+        track_id = uri.rsplit(":", 1)[-1]
+        if track_id in self.refused:
+            raise self._refuse(
+                track_id, "the direct backend already refused this track"
+            )
+        self._deadline = self.deadline_for(duration_s) if self.deadline_for else None
+        try:
+            self._take(track_id, duration_s, Path(out_path), report, stop)
+        except NonStreamableError:
+            self.refused.add(track_id)
+            Path(out_path).unlink(missing_ok=True)
+            raise
+        except _CancelledError:
+            Path(out_path).unlink(missing_ok=True)
+            return
+
+    def _refuse(self, track_id: str, reason: str) -> NonStreamableError:
+        return NonStreamableError(f"[direct] {reason}")
+
+    # --- the tool ----------------------------------------------------------------
+
+    def _take(
+        self, track_id: str, duration_s: float, out_path: Path, report, stop
+    ) -> None:
+        """Run the tool on the track: it says its progress on the way, and
+        one clear line when it refuses."""
+        tool = riptool.ensure()
+        if tool is None:
+            raise self._refuse(track_id, "the tool is not on this machine")
+        env = {
+            **os.environ,
+            "STREAMRIP_SPOTIFY_TOKEN": desktop_token(self.config, self._save),
+        }
+        process = subprocess.Popen(
+            [str(tool), track_id, str(duration_s), str(out_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=env,
+            text=True,
+            start_new_session=True,
+        )
+        why, at = "", 0
+        try:
+            assert process.stderr is not None
+            for raw in process.stderr:
+                self._check_stop(stop)
+                said = raw.strip()
+                if said.isdigit():  # the progress: how much is taken so far
+                    if report:
+                        report(int(said) - at)
+                        at = int(said)
+                    continue
+                if said:
+                    why = said
+            process.wait(timeout=self._deadline_remaining())
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise NonStreamableError(
+                "[direct] the track was not finished in time"
+            ) from None
+        except _CancelledError:
+            process.kill()
+            process.wait()
+            raise
+        if process.returncode == 0:
+            return
+        if why:
+            raise NonStreamableError(f"[direct] {why}")
+        raise NonStreamableError(f"[direct] the tool exited with {process.returncode}")
+
+    def _check_stop(self, stop) -> None:
+        if stop and stop.is_set():
+            raise _CancelledError()
+
+    def _deadline_remaining(self) -> float | None:
+        if self._deadline is None:
+            return None
+        return max(0.0, self._deadline - time.monotonic())
+
+
+class _CancelledError(Exception):
+    """The run was stopped: no file, and no refusal."""

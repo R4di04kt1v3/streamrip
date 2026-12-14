@@ -2,15 +2,20 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:best-practices",
-    ":dependencyDashboard"
+    ":dependencyDashboard",
+    "config:recommended",
+    "helpers:pinGitHubActionDigestsToSemver"
   ],
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": true,
   "timezone": "Europe/Amsterdam",
   "forkProcessing": "enabled",
   "pinDigests": true,
   "assigneesFromCodeOwners": true,
   "reviewersFromCodeOwners": true,
   "semanticCommits": "enabled",
-  "automerge": false,
   "enabledManagers": [
     "pep621",
     "github-actions",
@@ -71,6 +76,102 @@
       ],
       "datasourceTemplate": "github-release-attachments",
       "depNameTemplate": "astral-sh/uv"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Bootstrap\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "bootstrap"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Bootstrap Icons\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "bootstrap-icons"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Swiper\\s+(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "swiper"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Remix Icon\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "remixicon"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "jQuery\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "jquery"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Isotope PACKAGED\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "isotope-layout"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "Waypoints - (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "waypoints"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.css$/",
+        "/(^|/)(webroot|assets|vendor|static)/.+\\.js$/"
+      ],
+      "matchStrings": [
+        "popperjs/core\\s+v(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "@popperjs/core"
     }
   ],
   "labels": [
@@ -188,6 +289,19 @@
         "nodenv"
       ],
       "allowedVersions": "/^\\d*[02468](\\.|$)/"
+    },
+    {
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "non-major dependencies"
+    },
+    {
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
     }
   ],
   "hostRules": [
@@ -196,5 +310,14 @@
       "matchHost": "opencommit.eu",
       "hostType": "forgejo"
     }
+  ],
+  "osvVulnerabilityAlerts": true,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/venv/**",
+    "**/flatpak/build/**",
+    "**/target/**",
+    "**/dist/**"
   ]
 }

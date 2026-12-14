@@ -28,6 +28,7 @@ from streamrip.rip.cli import (
     rip,
 )
 from streamrip.rip.main import Main
+from streamrip.utils import version as version_module
 
 posix_only = pytest.mark.skipif(
     os.name != "posix", reason="asyncio signal handlers only exist on POSIX"
@@ -500,9 +501,9 @@ async def test_the_update_check_gives_up_on_a_silent_network(monkeypatch):
     async def no_answer(*_):
         await asyncio.sleep(60)
 
-    monkeypatch.setattr(cli_module, "UPDATE_CHECK_TIMEOUT", 0.05)
-    monkeypatch.setattr(cli_module, "_latest_release", no_answer)
-    monkeypatch.setattr(cli_module, "_default_branch_version", no_answer)
+    monkeypatch.setattr(version_module, "UPDATE_CHECK_TIMEOUT", 0.05)
+    monkeypatch.setattr(version_module, "_latest_release", no_answer)
+    monkeypatch.setattr(version_module, "_default_branch_version", no_answer)
 
     version, *_ = await latest_streamrip_version()
 
@@ -565,7 +566,7 @@ async def test_where_the_update_check_finds_the_latest_version(
     sources = []
     for host, routes in (("github.com", github), ("opencommit.eu", opencommit)):
         sources.append(_source(host, None if routes is None else await serve(routes)))
-    monkeypatch.setattr(cli_module, "_UPDATE_SOURCES", tuple(sources))
+    monkeypatch.setattr(version_module, "_UPDATE_SOURCES", tuple(sources))
 
     assert await latest_streamrip_version() == found
 
@@ -879,7 +880,7 @@ async def test_a_source_is_announced_once_however_often_it_is_used():
 async def test_only_youtube_musics_audio_for_spotify_is_announced(can_record, notices):
     # A container has the key in its config, but nothing to record with.
     main = _main()
-    main.config.session.spotify.backend = "spotify"
+    main.config.session.spotify.backend = "soloist"
     main.config.session.spotify.soloist_api_key = "key"
     main.clients["spotify"].logged_in = True
 

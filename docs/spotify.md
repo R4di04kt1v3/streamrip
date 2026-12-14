@@ -4,19 +4,22 @@
 
 Spotify supplies the metadata: title, artists, album, track number, ISRC, cover,
 and which tracks belong to an album, artist or playlist. The audio comes from one
-of two backends, in the `[spotify]` section of the config, and streamrip picks a
+of three backends, in the `[spotify]` section of the config, and streamrip picks a
 working one for every track:
 
-- `backend = "spotify"` (the default) is Spotify's own audio, at the account's
-  quality, through Spotify's official client,
+- `backend = "soloist"` (the default) is Spotify's own lossless audio, at the
+  account's quality, played and recorded through
   [Soloist](https://github.com/spotify/soloist). A track takes about as long as
   it lasts, so this is slower than the other sources. It runs on Linux only.
+- `backend = "direct"` is the same lossless audio, taken from the service and
+  finished in-house by one small tool the installer builds; there is nothing to
+  set up beyond the login.
 - `backend = "youtube"` finds the same recording on **YouTube Music** (by ISRC
   first, then by artist, title and length) and downloads it, the way
   [spotDL](https://github.com/spotDL/spotify-downloader) does. It is AAC at
   about 128 kbps (`audio_format = "m4a"`, kept as is) or MP3 at `audio_bitrate`.
 
-A track the `spotify` backend cannot do, because it is not available to this
+A track a lossless backend cannot do, because it is not available to this
 account or is a podcast episode, goes to YouTube Music either way. So choosing it costs nothing, and a list is never half-empty.
 
 Like every source it needs [ffmpeg](https://ffmpeg.org). The `youtube` backend
@@ -26,7 +29,10 @@ reads YouTube with yt-dlp, which needs a JavaScript runtime: streamrip fetches
 ## Logging in
 
 One login, in `state.toml` next to the config, does the downloads and the
-[playlist tools](playlists.md) alike, and it renews itself. It needs **an app of
+[playlist tools](playlists.md) alike, and it renews itself. The `soloist`
+backend takes it as it is; the `direct` one pairs the desktop role in the
+same login, and even then Spotify can refuse the login or a
+quality. It needs **an app of
 your own** from Spotify's developer dashboard, and **the account that owns the
 app needs Spotify Premium**: without Premium, Spotify refuses every request. If
 you don't have it, someone who does can create the app and add your Spotify
@@ -53,9 +59,14 @@ up on instead. The [web interface](web.md) does the same on its Accounts page.
 Without Premium, the dashboard shows this banner and every request fails with
 HTTP 403.
 
-## Spotify's own audio (the `spotify` backend)
+## Spotify's own lossless audio
 
-This one is on by default. It needs three things, each once or automatic:
+The `soloist` and `direct` backends both take Spotify's own lossless audio, at
+the account's quality. They differ in how the audio is turned into a file.
+
+### The `soloist` backend (the default)
+
+It needs three things, each once or automatic:
 
 **A Soloist API key.** One per person, free for a Premium account, made at
 [developer.spotify.com/dashboard/soloist](https://developer.spotify.com/dashboard/soloist).
@@ -83,6 +94,36 @@ streamrip keeps its own copy of the Soloist binary. The official builds expire
 after 90 days, and when one does, streamrip downloads a fresh one and carries on.
 There is nothing else to install.
 
+### The `direct` backend
+
+This one takes the same lossless audio from the service itself and finishes
+the FLAC in-house. It works through one small program, and `streamrip verify`
+says when it is not there. streamrip looks in three places, in order:
+
+- `$STREAMRIP_TOOL`, when an install names it (a package or a container can
+  put it outside anyone's home that way);
+- `/usr/local/lib/streamrip/streamrip`, for a system-wide install;
+- `~/.local/share/streamrip/streamrip`, where `install.sh` builds it.
+
+`install.sh` builds it from `streamrip/client/rip` when `go` is on PATH. When
+it is not, nothing is lost: the first direct track fetches this release's
+build for your platform once (`streamrip-<os>-<arch>`, about 6.5 MB), checks it against the `SHA256SUMS`
+published with that release, and keeps it at the third path. Nothing is fetched
+when the program is already there, and no Go is needed either way — a wheel and
+an sdist carry the Python only.
+
+To build it yourself, for a machine that fetches nothing: `go build -o
+<somewhere>/streamrip ./cmd/streamrip` in `streamrip/client/rip`, and point
+`$STREAMRIP_TOOL` at it. The rest of that directory is the library it uses;
+`./...` builds both.
+
+The tool takes and finishes each track in one pass, fast; streamrip hands it
+the track and the login, and says its progress. What the tool works out for a
+file it works out once and keeps in `~/.local/share/streamrip/keys`, its own
+business: nothing for you to name, fill or look after. The login is
+streamrip's too — `streamrip login spotify` also pairs the desktop role the
+lossless endpoints want, and the backend refreshes it itself.
+
 ```bash
 streamrip url https://open.spotify.com/album/<album id>
 streamrip url https://open.spotify.com/playlist/<id of a playlist of yours> spotify:track:<track id>
@@ -107,11 +148,12 @@ Spotify limits what apps like this can do:
   That's Spotify's limit for apps in development mode.
 
 The options are in the `[spotify]` section of `streamrip config open`:
-`backend` (`spotify` or `youtube`) and `device_name` for the
-`spotify` backend, and `audio_format` (`m4a` or `mp3`), `audio_bitrate` (only
+`backend` (`soloist`, `direct`, or `youtube`); `device_name` for the
+`soloist` backend; and
+`audio_format` (`m4a` or `mp3`), `audio_bitrate` (only
 used when audio has to be re-encoded) and `match_videos` (accept an official
 video when YouTube Music has no matching song; turn it off to be strict) for the
-`youtube` backend, and `redirect_uri` (for your own app).
+`youtube` backend; and `redirect_uri` (for your own app).
 
 ## Credits
 
@@ -120,6 +162,10 @@ The Spotify support borrows from a few projects. Thank you:
 - **[Spotify Soloist](https://github.com/spotify/soloist)** (MIT), Spotify's own
   official client, which streamrip drives for Spotify's own audio
   (`streamrip/client/soloist.py`).
+- **[librespot](https://github.com/librespot-org/librespot)** (MIT), for the
+  Access Point protocol: the packet layout of the audio-key request, the `0x49`
+  pong and the credential re-login are taken from it (`docs/spotify-lossless.md`,
+  `internal/spot/audiokey.go` in gospot).
 - **[spotDL](https://github.com/spotDL/spotify-downloader)** (MIT), for the idea
   of taking the metadata from Spotify and the audio from YouTube Music, and of
   looking a track up by ISRC first and then scoring candidates by name, artist,

@@ -11,6 +11,7 @@
     { href: "/library", label: "Library", icon: "library" },
     { href: "/navidrome", label: "Navidrome", icon: "disc" },
     { href: "/settings", label: "Settings", icon: "sliders" },
+    { href: "/about", label: "About", icon: "info" },
   ];
 </script>
 

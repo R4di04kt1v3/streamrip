@@ -12,12 +12,18 @@ redirect cannot arrive, and the user pastes the address they ended up on.
 """
 
 import asyncio
+import json
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from ..exceptions import NonStreamableError
+from .browser_login import has_screen, open_login_link
 
 _DONE_PAGE = (
     b"<!doctype html><meta charset=utf-8><title>streamrip</title>"
@@ -162,3 +168,134 @@ async def capture_code(
     return check_redirect(
         await wait_for_redirect(redirect_uri), expected_state, service
     )
+
+
+# --- the desktop role's pairing -------------------------------------------------
+
+# The desktop client's public app id, and the device-code flow the TV and
+# `spotify.com/pair` UI uses. The token it returns carries the app role that
+# the lossless endpoints of Spotify's own service accept.
+DESKTOP_CLIENT_ID = "65b708073fc0480ea92a077233ca87bd"
+DESKTOP_AUTHZ = "https://accounts.spotify.com/oauth2/device/authorize"
+DESKTOP_TOKEN = "https://accounts.spotify.com/api/token"
+DESKTOP_UA = {
+    "User-Agent": "Spotify/129500453 Linux/0 (PC desktop)",
+    "content-type": "application/x-www-form-urlencoded",
+}
+
+
+def _device_post(url, fields, timeout=25):
+    """One url-encoded POST, as (status, the json answer it gave)."""
+
+    req = urllib.request.Request(
+        url, data=urlencode(fields).encode(), headers=DESKTOP_UA
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read())
+        except Exception:
+            return e.code, {}
+
+
+def pair_desktop(config, say=print) -> None:
+    """Pair the desktop role once: show the pair url, wait for the approval.
+
+    The desktop access token and its refresh token are kept with the rest of
+    the Spotify login (state.toml), so the direct backend can refresh them
+    itself. A pairing that the user does not finish in time is not an error:
+    the direct backend refuses its tracks cleanly until they do.
+    """
+    status, body = _device_post(DESKTOP_AUTHZ, {"client_id": DESKTOP_CLIENT_ID})
+    if status != 200 or "device_code" not in body:
+        say("The desktop role could not ask for a pairing code; try again later.")
+        return
+    device_code = body["device_code"]
+    interval = int(body.get("interval", 5))
+    # The pairing asks for a person's click: it does not hold the login
+    # hostage for the code's whole lifetime, only for a couple of minutes.
+    deadline = time.monotonic() + min(int(body.get("expires_in", 3599)), 120)
+    # The desktop role is a second login: open it too, like the browser login.
+    url = str(body.get("verification_url") or "https://www.spotify.com/pair")
+    user_code = str(body.get("user_code") or "")
+    if user_code:
+        say(
+            "Spotify needs one more login: the desktop role.\n"
+            f"Enter the code {user_code} on {url}"
+        )
+    else:
+        say(f"Spotify needs one more login: the desktop role, at {url}")
+    if has_screen():
+        open_login_link(f"{url}?user_code={user_code}" if user_code else url)
+    while time.monotonic() < deadline:
+        status, answer = _device_post(
+            DESKTOP_TOKEN,
+            {
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                "device_code": device_code,
+                "client_id": DESKTOP_CLIENT_ID,
+            },
+        )
+        if "access_token" in answer:
+            values = {
+                "desktop_access_token": answer["access_token"],
+                "desktop_token_expiry": str(
+                    int(time.time()) + int(answer.get("expires_in", 3600))
+                ),
+            }
+            if answer.get("refresh_token"):
+                values["desktop_refresh_token"] = answer["refresh_token"]
+            config.update_logins("spotify", values)
+            say("The desktop role is paired.")
+            return
+        if answer.get("error") == "authorization_pending":
+            time.sleep(interval)
+            continue
+        if answer.get("error") == "slow_down":
+            interval += 2
+            time.sleep(interval)
+            continue
+        say("The desktop role was not paired: try again when it is needed.")
+        return
+    say("The pairing ran out of time: try again when it is needed.")
+
+
+def desktop_token(spotify, save=None) -> str:
+    """The token the lossless endpoints accept: the desktop role's own, kept
+    fresh when it is stale (and written back through `save`)."""
+    expiry = float(spotify.desktop_token_expiry or 0)
+    if spotify.desktop_access_token and expiry > time.time() + 60:
+        return spotify.desktop_access_token
+    if not spotify.desktop_refresh_token:
+        raise NonStreamableError(
+            "[direct] the desktop role is not logged in: streamrip login spotify "
+            "pairs it"
+        )
+    status, answer = _device_post(
+        DESKTOP_TOKEN,
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": spotify.desktop_refresh_token,
+            "client_id": DESKTOP_CLIENT_ID,
+        },
+    )
+    if status != 200 or "access_token" not in answer:
+        raise NonStreamableError(
+            "[direct] the desktop role's login is stale: streamrip login spotify "
+            "pairs it again"
+        )
+    spotify.desktop_access_token = answer["access_token"]
+    if answer.get("refresh_token"):
+        spotify.desktop_refresh_token = answer["refresh_token"]
+    spotify.desktop_token_expiry = str(
+        int(time.time()) + int(answer.get("expires_in", 3600))
+    )
+    if save is not None:
+        save(
+            desktop_access_token=spotify.desktop_access_token,
+            desktop_refresh_token=spotify.desktop_refresh_token,
+            desktop_token_expiry=spotify.desktop_token_expiry,
+        )
+    return spotify.desktop_access_token
